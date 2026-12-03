@@ -585,8 +585,9 @@ namespace AppleteaSystems.StageSyncSystem
 
             bool isPerformer = _sssCore != null && _sssCore.IsPerformer;
             bool isWaiting = _sssCore != null && _sssCore.IsWaitingForReady;
-            bool isPlaying = _sssCore != null && _sssCore.IsStagePlaying && !isWaiting;
-            bool isIdle = !isWaiting && !isPlaying;
+            bool isLoadedStandby = _sssCore != null && _sssCore.IsLoadedStandby;
+            bool isPlaying = _sssCore != null && _sssCore.IsStagePlaying && !isWaiting && !isLoadedStandby;
+            bool isIdle = !isWaiting && !isLoadedStandby && !isPlaying;
             bool showCanvas = isPerformer && _isPlayerNear;
 
             // 1. 親機 Pickup & Pickup Bar の有効/無効・表示制御
@@ -630,9 +631,9 @@ namespace AppleteaSystems.StageSyncSystem
                 else
                 {
                     _performerTrigger.SetPerformerPickupable(true);
-                    if (!isIdle)
+                    if (!isIdle && !isLoadedStandby)
                     {
-                        // ロード開始時・上演開始時はホルスターへ帰還済みとする
+                        // ロード開始時・上演開始時はホルスターへ帰還済みとする（LoadedStandby中は壇上持ち出し＆任意タイミングPlayを許可）
                         _performerTrigger.ReturnToHolster();
                     }
                 }
@@ -661,16 +662,38 @@ namespace AppleteaSystems.StageSyncSystem
                 {
                     _standbyPanel.SetActive(isIdle);
                 }
-                if (_loadingPanel != null && _loadingPanel.activeSelf != isWaiting)
+                bool showLoadingOrStandby = isWaiting || isLoadedStandby;
+                if (_loadingPanel != null && _loadingPanel.activeSelf != showLoadingOrStandby)
                 {
-                    _loadingPanel.SetActive(isWaiting);
+                    _loadingPanel.SetActive(showLoadingOrStandby);
                 }
                 if (_playingPanel != null && _playingPanel.activeSelf != isPlaying)
                 {
                     _playingPanel.SetActive(isPlaying);
                 }
 
-                if (isWaiting || isPlaying)
+                if (showLoadingOrStandby)
+                {
+                    if (_forceStartNowButton != null)
+                    {
+                        Text btnTxt = _forceStartNowButton.GetComponentInChildren<Text>(true);
+                        if (btnTxt != null) btnTxt.text = isLoadedStandby ? "PLAY NOW" : "FORCE START";
+                        Image btnImg = _forceStartNowButton.GetComponent<Image>();
+                        if (btnImg != null)
+                        {
+                            btnImg.color = isLoadedStandby
+                                ? new Color(0.180f, 0.620f, 0.357f, 1f)
+                                : new Color(0.902f, 0.494f, 0.133f, 1f);
+                        }
+                    }
+                    if (_cancelLoadingButton != null)
+                    {
+                        Text cancelTxt = _cancelLoadingButton.GetComponentInChildren<Text>(true);
+                        if (cancelTxt != null) cancelTxt.text = isLoadedStandby ? "CANCEL (STOP)" : "CANCEL (ABORT)";
+                    }
+                }
+
+                if (showLoadingOrStandby || isPlaying)
                 {
                     RefreshStatusFromMainUI();
                 }
@@ -766,6 +789,17 @@ namespace AppleteaSystems.StageSyncSystem
             InitializeIfNeeded();
             if (_sssCore == null) return false;
             if (!_sssCore.IsPerformer) return false;
+
+            if (_sssCore.IsLoadedStandby)
+            {
+                _sssCore.SendCustomNetworkEvent(
+                    NetworkEventTarget.Owner,
+                    nameof(SSSCore.NetRequestPlayLoaded),
+                    _sssCore.PlaybackSessionId
+                );
+                return true;
+            }
+
             if (_sssCore.IsWaitingForReady || _sssCore.IsStagePlaying) return false;
 
             EnsureValidStandbyIndex();
@@ -926,6 +960,19 @@ namespace AppleteaSystems.StageSyncSystem
                 _performerTrigger.ReturnToHolster();
             }
 
+            RefreshViewState();
+        }
+
+        public void OnStageLoadedStandby(int objectIndex, int sessionId)
+        {
+            InitializeIfNeeded();
+
+            if (_loadingDirectionText != null)
+            {
+                _loadingDirectionText.text = $"Ready : {GetDirectionName(objectIndex)}";
+            }
+
+            RefreshStatusFromMainUI();
             RefreshViewState();
         }
 
@@ -1304,7 +1351,19 @@ namespace AppleteaSystems.StageSyncSystem
         public void OnForceStartNowClicked()
         {
             InitializeIfNeeded();
-            if (_sssCore == null || !_sssCore.IsPerformer || !_sssCore.IsWaitingForReady) return;
+            if (_sssCore == null || !_sssCore.IsPerformer) return;
+
+            if (_sssCore.IsLoadedStandby)
+            {
+                _sssCore.SendCustomNetworkEvent(
+                    NetworkEventTarget.Owner,
+                    nameof(SSSCore.NetRequestPlayLoaded),
+                    _sssCore.PlaybackSessionId
+                );
+                return;
+            }
+
+            if (!_sssCore.IsWaitingForReady) return;
 
             _sssCore.SendCustomNetworkEvent(
                 NetworkEventTarget.Owner,
@@ -1316,7 +1375,8 @@ namespace AppleteaSystems.StageSyncSystem
         public void OnCancelLoadingClicked()
         {
             InitializeIfNeeded();
-            if (_sssCore == null || !_sssCore.IsPerformer || !_sssCore.IsWaitingForReady) return;
+            if (_sssCore == null || !_sssCore.IsPerformer) return;
+            if (!_sssCore.IsWaitingForReady && !_sssCore.IsLoadedStandby) return;
 
             _sssCore.SendCustomNetworkEvent(
                 NetworkEventTarget.Owner,

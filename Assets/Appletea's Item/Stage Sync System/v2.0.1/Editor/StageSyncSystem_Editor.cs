@@ -59,7 +59,7 @@ namespace AppleteaSystems.StageSyncSystem
         const string _uiObjectName = "UI";
         const string _performerRootObjectName = "Performer Portable UI";
         const string _logoTextureGuid = "8542a6d9111f0564fbefc0f19b061cf5";
-        const string _logoFallbackPath = "Assets/Appletea's Item/Stage Sync System/v2.0/Texture/Stage Sync System Logo v1.5.png";
+        const string _logoFallbackPath = "Assets/Appletea's Item/Stage Sync System/v2.0.1/Texture/Stage Sync System Logo v1.5.png";
 
         bool isFoldout = true;
         bool isManualParamsFoldout = true;
@@ -664,6 +664,9 @@ namespace AppleteaSystems.StageSyncSystem
 
                 ConfigureToggleForUdon(uiSO.FindProperty("_delayDefaultToggle")?.objectReferenceValue as Toggle, uiUdon, "OnDelayCalculationToggleChanged");
                 ConfigureToggleForUdon(uiSO.FindProperty("_delayFallbackToggle")?.objectReferenceValue as Toggle, uiUdon, "OnDelayCalculationToggleChanged");
+
+                SetupMainUIPlaybackControls(root, uiController, uiSO, uiUdon);
+                SetupBeaconAssignmentUI(root, uiController, uiSO, uiUdon);
             }
 
             // DirectionController と SSSCore へ UIController 参照を保存
@@ -693,6 +696,372 @@ namespace AppleteaSystems.StageSyncSystem
             if (prop != null && prop.objectReferenceValue == null)
             {
                 prop.objectReferenceValue = targetObj;
+            }
+        }
+
+        internal static void SetupMainUIPlaybackControls(Transform root, SSSUIController uiController, SerializedObject uiSO, VRC.Udon.UdonBehaviour uiUdon)
+        {
+            if (root == null || uiController == null || uiSO == null || uiUdon == null) return;
+            Transform playlistMenu = root.Find("UI/Canvas/Panel/Playlist Menu");
+            if (playlistMenu == null) return;
+
+            Transform scrollViewTrans = playlistMenu.Find("Scroll View");
+            if (scrollViewTrans != null)
+            {
+                RectTransform svRect = scrollViewTrans.GetComponent<RectTransform>();
+                if (svRect != null)
+                {
+                    svRect.anchoredPosition = new Vector2(440f, -640f);
+                    svRect.sizeDelta = new Vector2(880f, 1280f);
+                }
+            }
+
+            Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            if (font == null) font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+            Sprite roundedSprite = AssetDatabase.LoadAssetAtPath<Sprite>(AssetDatabase.GUIDToAssetPath("9af44d402feae2245837a6dbcfd10ab2"));
+
+            Transform controlsTrans = playlistMenu.Find("PlaybackControls");
+            GameObject controlsGO = controlsTrans != null ? controlsTrans.gameObject : CreateUIElement("PlaybackControls", playlistMenu);
+            RectTransform controlsRect = controlsGO.GetComponent<RectTransform>();
+            controlsRect.anchorMin = new Vector2(0f, 1f);
+            controlsRect.anchorMax = new Vector2(1f, 1f);
+            controlsRect.pivot = new Vector2(0.5f, 1f);
+            controlsRect.anchoredPosition = new Vector2(0f, -1296f);
+            controlsRect.sizeDelta = new Vector2(0f, 190f);
+
+            Image controlsBg = controlsGO.GetComponent<Image>();
+            if (controlsBg == null) controlsBg = controlsGO.AddComponent<Image>();
+            controlsBg.color = new Color(0.82f, 0.82f, 0.84f, 1f);
+            controlsBg.raycastTarget = false;
+            if (roundedSprite != null)
+            {
+                controlsBg.sprite = roundedSprite;
+                controlsBg.type = Image.Type.Sliced;
+                controlsBg.pixelsPerUnitMultiplier = 2f;
+            }
+
+            Transform stateTrans = controlsGO.transform.Find("StateText");
+            Text stateText = stateTrans != null
+                ? stateTrans.GetComponent<Text>()
+                : CreateTextElement("StateText", controlsGO.transform, font, "Idle — Select a direction to load", 24, TextAnchor.MiddleLeft, new Color(0.3019608f, 0.3019608f, 0.3019608f, 1f));
+            stateText.fontStyle = FontStyle.Bold;
+            stateText.raycastTarget = false;
+            RectTransform stateRect = stateText.GetComponent<RectTransform>();
+            stateRect.anchorMin = new Vector2(0f, 1f);
+            stateRect.anchorMax = new Vector2(1f, 1f);
+            stateRect.pivot = new Vector2(0.5f, 1f);
+            stateRect.anchoredPosition = new Vector2(0f, -12f);
+            stateRect.sizeDelta = new Vector2(-36f, 44f);
+
+            Transform playTrans = controlsGO.transform.Find("PlayButton");
+            Button playBtn = playTrans != null
+                ? playTrans.GetComponent<Button>()
+                : CreateActionButton("PlayButton", controlsGO.transform, font, "PLAY", 28, new Color(0.302f, 0.302f, 0.302f, 0.65f));
+            RectTransform playRect = playBtn.GetComponent<RectTransform>();
+            playRect.anchorMin = new Vector2(0f, 0f);
+            playRect.anchorMax = new Vector2(0.5f, 0f);
+            playRect.pivot = new Vector2(0.5f, 0f);
+            playRect.offsetMin = new Vector2(18f, 16f);
+            playRect.offsetMax = new Vector2(-8f, 120f);
+            Image playImg = playBtn.GetComponent<Image>();
+            if (playImg != null && roundedSprite != null)
+            {
+                playImg.sprite = roundedSprite;
+                playImg.type = Image.Type.Sliced;
+                playImg.pixelsPerUnitMultiplier = 2f;
+            }
+            Text playTxt = playBtn.GetComponentInChildren<Text>(true);
+
+            Transform stopTrans = controlsGO.transform.Find("StopButton");
+            Button stopBtn = stopTrans != null
+                ? stopTrans.GetComponent<Button>()
+                : CreateActionButton("StopButton", controlsGO.transform, font, "STOP", 28, new Color(0.302f, 0.302f, 0.302f, 0.65f));
+            RectTransform stopRect = stopBtn.GetComponent<RectTransform>();
+            stopRect.anchorMin = new Vector2(0.5f, 0f);
+            stopRect.anchorMax = new Vector2(1f, 0f);
+            stopRect.pivot = new Vector2(0.5f, 0f);
+            stopRect.offsetMin = new Vector2(8f, 16f);
+            stopRect.offsetMax = new Vector2(-18f, 120f);
+            Image stopImg = stopBtn.GetComponent<Image>();
+            if (stopImg != null && roundedSprite != null)
+            {
+                stopImg.sprite = roundedSprite;
+                stopImg.type = Image.Type.Sliced;
+                stopImg.pixelsPerUnitMultiplier = 2f;
+            }
+            Text stopTxt = stopBtn.GetComponentInChildren<Text>(true);
+
+            ConfigureButtonForUdon(playBtn, uiUdon, "OnPlayButtonClicked", interactable: false);
+            ConfigureButtonForUdon(stopBtn, uiUdon, "OnStopButtonClicked", interactable: false);
+
+            uiSO.Update();
+            uiSO.FindProperty("_playbackStateText").objectReferenceValue = stateText;
+            uiSO.FindProperty("_playButton").objectReferenceValue = playBtn;
+            uiSO.FindProperty("_playButtonText").objectReferenceValue = playTxt;
+            uiSO.FindProperty("_stopButton").objectReferenceValue = stopBtn;
+            uiSO.FindProperty("_stopButtonText").objectReferenceValue = stopTxt;
+            uiSO.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        internal static void SetupBeaconAssignmentUI(Transform root, SSSUIController uiController, SerializedObject uiSO, VRC.Udon.UdonBehaviour uiUdon)
+        {
+            if (root == null || uiController == null || uiSO == null || uiUdon == null) return;
+            Transform delayCalcRoot = root.Find("UI/Canvas/Panel/Settings Menu/Delay Calculation");
+            if (delayCalcRoot == null) return;
+
+            Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            if (font == null) font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+            Sprite roundedSprite = AssetDatabase.LoadAssetAtPath<Sprite>(AssetDatabase.GUIDToAssetPath("9af44d402feae2245837a6dbcfd10ab2"));
+            Sprite pillSprite = AssetDatabase.LoadAssetAtPath<Sprite>(AssetDatabase.GUIDToAssetPath("66dedc5f5aa13774a96eeb074a0de05c"));
+
+            Transform secTrans = delayCalcRoot.Find("BeaconAssignmentSection");
+            GameObject secGO = secTrans != null ? secTrans.gameObject : CreateUIElement("BeaconAssignmentSection", delayCalcRoot);
+            RectTransform secRect = secGO.GetComponent<RectTransform>();
+            secRect.anchorMin = new Vector2(0f, 0f);
+            secRect.anchorMax = new Vector2(1f, 0f);
+            secRect.pivot = new Vector2(0.5f, 1f);
+            secRect.anchoredPosition = new Vector2(0f, -24f);
+            secRect.sizeDelta = new Vector2(0f, 860f);
+
+            LayoutElement secLE = secGO.GetComponent<LayoutElement>();
+            if (secLE == null) secLE = secGO.AddComponent<LayoutElement>();
+            secLE.ignoreLayout = true;
+
+            // Title & Detail
+            Transform titleTrans = secGO.transform.Find("Title");
+            Text titleTxt = titleTrans != null
+                ? titleTrans.GetComponent<Text>()
+                : CreateTextElement("Title", secGO.transform, font, "Beacon Assignment (Load Distribution)", 26, TextAnchor.MiddleLeft, new Color(0.3019608f, 0.3019608f, 0.3019608f, 1f));
+            titleTxt.fontStyle = FontStyle.Bold;
+            titleTxt.raycastTarget = false;
+            RectTransform titleRect = titleTxt.GetComponent<RectTransform>();
+            titleRect.anchorMin = new Vector2(0f, 1f);
+            titleRect.anchorMax = new Vector2(1f, 1f);
+            titleRect.pivot = new Vector2(0.5f, 1f);
+            titleRect.anchoredPosition = new Vector2(0f, 0f);
+            titleRect.sizeDelta = new Vector2(0f, 36f);
+
+            Transform detailTrans = secGO.transform.Find("Detail");
+            Text detailTxt = detailTrans != null
+                ? detailTrans.GetComponent<Text>()
+                : CreateTextElement("Detail", secGO.transform, font, "Slot 1 becomes Performer Beacon (forced Performer mode during stage). Slots 2-3 act as Audience Beacons.", 19, TextAnchor.MiddleLeft, new Color(0.38f, 0.38f, 0.42f, 1f));
+            detailTxt.raycastTarget = false;
+            RectTransform detailRect = detailTxt.GetComponent<RectTransform>();
+            detailRect.anchorMin = new Vector2(0f, 1f);
+            detailRect.anchorMax = new Vector2(1f, 1f);
+            detailRect.pivot = new Vector2(0.5f, 1f);
+            detailRect.anchoredPosition = new Vector2(0f, -38f);
+            detailRect.sizeDelta = new Vector2(0f, 44f);
+
+            // 3 Slot Cards
+            Button[] slotBtns = new Button[3];
+            Text[] slotValueTexts = new Text[3];
+            Image[] slotBgImages = new Image[3];
+            Button[] clearBtns = new Button[3];
+            string[] slotTitles = { "Slot 1: Performer Beacon", "Slot 2: Beacon 2", "Slot 3: Beacon 3" };
+
+            for (int s = 0; s < 3; s++)
+            {
+                string cardName = $"SlotCard_{s}";
+                Transform cardTrans = secGO.transform.Find(cardName);
+                GameObject cardGO = cardTrans != null ? cardTrans.gameObject : CreateUIElement(cardName, secGO.transform);
+                RectTransform cardRect = cardGO.GetComponent<RectTransform>();
+                cardRect.anchorMin = new Vector2(0f, 1f);
+                cardRect.anchorMax = new Vector2(1f, 1f);
+                cardRect.pivot = new Vector2(0.5f, 1f);
+                cardRect.anchoredPosition = new Vector2(0f, -92f - (s * 66f));
+                cardRect.sizeDelta = new Vector2(0f, 58f);
+
+                Image cardBg = cardGO.GetComponent<Image>();
+                if (cardBg == null) cardBg = cardGO.AddComponent<Image>();
+                cardBg.color = s == 0 ? new Color(0.31764707f, 0.1882353f, 0.81960785f, 1f) : new Color(0.24f, 0.24f, 0.27f, 1f);
+                if (roundedSprite != null)
+                {
+                    cardBg.sprite = roundedSprite;
+                    cardBg.type = Image.Type.Sliced;
+                    cardBg.pixelsPerUnitMultiplier = 2f;
+                }
+                slotBgImages[s] = cardBg;
+
+                Button cardBtn = cardGO.GetComponent<Button>();
+                if (cardBtn == null) cardBtn = cardGO.AddComponent<Button>();
+                cardBtn.targetGraphic = cardBg;
+                slotBtns[s] = cardBtn;
+                ConfigureButtonForUdon(cardBtn, uiUdon, $"OnSelectBeaconSlot{s}");
+
+                Transform lblTrans = cardGO.transform.Find("SlotLabel");
+                Text lblTxt = lblTrans != null
+                    ? lblTrans.GetComponent<Text>()
+                    : CreateTextElement("SlotLabel", cardGO.transform, font, slotTitles[s], 20, TextAnchor.MiddleLeft, Color.white);
+                lblTxt.fontStyle = FontStyle.Bold;
+                lblTxt.raycastTarget = false;
+                RectTransform lblRect = lblTxt.GetComponent<RectTransform>();
+                lblRect.anchorMin = new Vector2(0f, 0f);
+                lblRect.anchorMax = new Vector2(0.45f, 1f);
+                lblRect.offsetMin = new Vector2(16f, 0f);
+                lblRect.offsetMax = new Vector2(0f, 0f);
+
+                Transform valTrans = cardGO.transform.Find("SlotValue");
+                Text valTxt = valTrans != null
+                    ? valTrans.GetComponent<Text>()
+                    : CreateTextElement("SlotValue", cardGO.transform, font, "Auto", 20, TextAnchor.MiddleRight, new Color(0.92f, 0.92f, 0.96f, 1f));
+                valTxt.raycastTarget = false;
+                RectTransform valRect = valTxt.GetComponent<RectTransform>();
+                valRect.anchorMin = new Vector2(0.45f, 0f);
+                valRect.anchorMax = new Vector2(1f, 1f);
+                valRect.offsetMin = new Vector2(0f, 0f);
+                valRect.offsetMax = new Vector2(-100f, 0f);
+                slotValueTexts[s] = valTxt;
+
+                Transform clrTrans = cardGO.transform.Find("ClearButton");
+                Button clrBtn = clrTrans != null
+                    ? clrTrans.GetComponent<Button>()
+                    : CreateActionButton("ClearButton", cardGO.transform, font, "Clear", 18, new Color(0.18f, 0.18f, 0.21f, 1f));
+                RectTransform clrRect = clrBtn.GetComponent<RectTransform>();
+                clrRect.anchorMin = new Vector2(1f, 0.5f);
+                clrRect.anchorMax = new Vector2(1f, 0.5f);
+                clrRect.pivot = new Vector2(1f, 0.5f);
+                clrRect.anchoredPosition = new Vector2(-10f, 0f);
+                clrRect.sizeDelta = new Vector2(80f, 40f);
+                Image clrImg = clrBtn.GetComponent<Image>();
+                if (clrImg != null && pillSprite != null)
+                {
+                    clrImg.sprite = pillSprite;
+                    clrImg.type = Image.Type.Sliced;
+                    clrImg.pixelsPerUnitMultiplier = 2.5f;
+                }
+                clearBtns[s] = clrBtn;
+                ConfigureButtonForUdon(clrBtn, uiUdon, $"OnClearBeaconSlot{s}");
+            }
+
+            // Action Row (Picker Header + Self / Reset / Refresh)
+            Transform actTrans = secGO.transform.Find("ActionRow");
+            GameObject actGO = actTrans != null ? actTrans.gameObject : CreateUIElement("ActionRow", secGO.transform);
+            RectTransform actRect = actGO.GetComponent<RectTransform>();
+            actRect.anchorMin = new Vector2(0f, 1f);
+            actRect.anchorMax = new Vector2(1f, 1f);
+            actRect.pivot = new Vector2(0.5f, 1f);
+            actRect.anchoredPosition = new Vector2(0f, -296f);
+            actRect.sizeDelta = new Vector2(0f, 48f);
+
+            Transform hdrTrans = actGO.transform.Find("PickerHeader");
+            Text hdrTxt = hdrTrans != null
+                ? hdrTrans.GetComponent<Text>()
+                : CreateTextElement("PickerHeader", actGO.transform, font, "Assigning -> Slot 1 (Performer Beacon)", 20, TextAnchor.MiddleLeft, new Color(0.3019608f, 0.3019608f, 0.3019608f, 1f));
+            hdrTxt.fontStyle = FontStyle.Bold;
+            hdrTxt.raycastTarget = false;
+            RectTransform hdrRect = hdrTxt.GetComponent<RectTransform>();
+            hdrRect.anchorMin = new Vector2(0f, 0f);
+            hdrRect.anchorMax = new Vector2(1f, 1f);
+            hdrRect.offsetMin = new Vector2(0f, 0f);
+            hdrRect.offsetMax = new Vector2(-360f, 0f);
+
+            Button selfBtn = actGO.transform.Find("AssignSelfBtn")?.GetComponent<Button>()
+                ?? CreateActionButton("AssignSelfBtn", actGO.transform, font, "Self", 18, new Color(0.31764707f, 0.1882353f, 0.81960785f, 1f));
+            RectTransform selfRect = selfBtn.GetComponent<RectTransform>();
+            selfRect.anchorMin = new Vector2(1f, 0.5f); selfRect.anchorMax = new Vector2(1f, 0.5f); selfRect.pivot = new Vector2(1f, 0.5f);
+            selfRect.anchoredPosition = new Vector2(-240f, 0f); selfRect.sizeDelta = new Vector2(110f, 42f);
+            ConfigureButtonForUdon(selfBtn, uiUdon, "OnBeaconAssignSelfClicked");
+
+            Button resetBtn = actGO.transform.Find("ResetAllBtn")?.GetComponent<Button>()
+                ?? CreateActionButton("ResetAllBtn", actGO.transform, font, "Reset", 18, new Color(0.45f, 0.25f, 0.25f, 1f));
+            RectTransform resetRect = resetBtn.GetComponent<RectTransform>();
+            resetRect.anchorMin = new Vector2(1f, 0.5f); resetRect.anchorMax = new Vector2(1f, 0.5f); resetRect.pivot = new Vector2(1f, 0.5f);
+            resetRect.anchoredPosition = new Vector2(-120f, 0f); resetRect.sizeDelta = new Vector2(110f, 42f);
+            ConfigureButtonForUdon(resetBtn, uiUdon, "OnBeaconResetAllClicked");
+
+            Button refreshBtn = actGO.transform.Find("RefreshBtn")?.GetComponent<Button>()
+                ?? CreateActionButton("RefreshBtn", actGO.transform, font, "Refresh", 18, new Color(0.28f, 0.28f, 0.32f, 1f));
+            RectTransform refreshRect = refreshBtn.GetComponent<RectTransform>();
+            refreshRect.anchorMin = new Vector2(1f, 0.5f); refreshRect.anchorMax = new Vector2(1f, 0.5f); refreshRect.pivot = new Vector2(1f, 0.5f);
+            refreshRect.anchoredPosition = new Vector2(0f, 0f); refreshRect.sizeDelta = new Vector2(110f, 42f);
+            ConfigureButtonForUdon(refreshBtn, uiUdon, "OnBeaconRefreshClicked");
+
+            // 8-row Player List
+            Button[] playerBtns = new Button[8];
+            Text[] playerBtnTexts = new Text[8];
+            for (int r = 0; r < 8; r++)
+            {
+                string rowName = $"PlayerRow_{r}";
+                Transform rowTrans = secGO.transform.Find(rowName);
+                Button rowBtn = rowTrans != null
+                    ? rowTrans.GetComponent<Button>()
+                    : CreateActionButton(rowName, secGO.transform, font, $"#{r + 1} Player", 20, new Color(0.3019608f, 0.3019608f, 0.3019608f, 1f));
+                RectTransform rowRect = rowBtn.GetComponent<RectTransform>();
+                rowRect.anchorMin = new Vector2(0f, 1f);
+                rowRect.anchorMax = new Vector2(1f, 1f);
+                rowRect.pivot = new Vector2(0.5f, 1f);
+                rowRect.anchoredPosition = new Vector2(0f, -352f - (r * 54f));
+                rowRect.sizeDelta = new Vector2(0f, 48f);
+
+                Image rowImg = rowBtn.GetComponent<Image>();
+                if (rowImg != null && roundedSprite != null)
+                {
+                    rowImg.sprite = roundedSprite;
+                    rowImg.type = Image.Type.Sliced;
+                    rowImg.pixelsPerUnitMultiplier = 2f;
+                }
+                Text rowTxt = rowBtn.GetComponentInChildren<Text>(true);
+                if (rowTxt != null) rowTxt.alignment = TextAnchor.MiddleLeft;
+
+                ConfigureDirectionSWTemplateButton(rowBtn, uiUdon, "OnBeaconPlayerButtonClicked");
+                playerBtns[r] = rowBtn;
+                playerBtnTexts[r] = rowTxt;
+            }
+
+            // Pagination Row
+            Transform pageRowTrans = secGO.transform.Find("PaginationRow");
+            GameObject pageRowGO = pageRowTrans != null ? pageRowTrans.gameObject : CreateUIElement("PaginationRow", secGO.transform);
+            RectTransform pageRowRect = pageRowGO.GetComponent<RectTransform>();
+            pageRowRect.anchorMin = new Vector2(0f, 1f);
+            pageRowRect.anchorMax = new Vector2(1f, 1f);
+            pageRowRect.pivot = new Vector2(0.5f, 1f);
+            pageRowRect.anchoredPosition = new Vector2(0f, -792f);
+            pageRowRect.sizeDelta = new Vector2(0f, 48f);
+
+            Button prevBtn = pageRowGO.transform.Find("PrevPageBtn")?.GetComponent<Button>()
+                ?? CreateActionButton("PrevPageBtn", pageRowGO.transform, font, "< Prev", 20, new Color(0.28f, 0.28f, 0.32f, 1f));
+            RectTransform prevRect = prevBtn.GetComponent<RectTransform>();
+            prevRect.anchorMin = new Vector2(0f, 0.5f); prevRect.anchorMax = new Vector2(0f, 0.5f); prevRect.pivot = new Vector2(0f, 0.5f);
+            prevRect.anchoredPosition = Vector2.zero; prevRect.sizeDelta = new Vector2(140f, 44f);
+            ConfigureButtonForUdon(prevBtn, uiUdon, "OnBeaconPrevPageClicked");
+
+            Text pageTxt = pageRowGO.transform.Find("PageText")?.GetComponent<Text>()
+                ?? CreateTextElement("PageText", pageRowGO.transform, font, "Page 1/1 (0P)", 20, TextAnchor.MiddleCenter, new Color(0.3019608f, 0.3019608f, 0.3019608f, 1f));
+            pageTxt.raycastTarget = false;
+            SetStretchRect(pageTxt.GetComponent<RectTransform>(), 150f, 0f, -150f, 0f);
+
+            Button nextBtn = pageRowGO.transform.Find("NextPageBtn")?.GetComponent<Button>()
+                ?? CreateActionButton("NextPageBtn", pageRowGO.transform, font, "Next >", 20, new Color(0.28f, 0.28f, 0.32f, 1f));
+            RectTransform nextRect = nextBtn.GetComponent<RectTransform>();
+            nextRect.anchorMin = new Vector2(1f, 0.5f); nextRect.anchorMax = new Vector2(1f, 0.5f); nextRect.pivot = new Vector2(1f, 0.5f);
+            nextRect.anchoredPosition = Vector2.zero; nextRect.sizeDelta = new Vector2(140f, 44f);
+            ConfigureButtonForUdon(nextBtn, uiUdon, "OnBeaconNextPageClicked");
+
+            uiSO.Update();
+            AssignObjectArray(uiSO.FindProperty("_beaconSlotButtons"), slotBtns);
+            AssignObjectArray(uiSO.FindProperty("_beaconSlotValueTexts"), slotValueTexts);
+            AssignObjectArray(uiSO.FindProperty("_beaconSlotBgImages"), slotBgImages);
+            AssignObjectArray(uiSO.FindProperty("_beaconClearButtons"), clearBtns);
+            uiSO.FindProperty("_beaconPickerHeaderText").objectReferenceValue = hdrTxt;
+            uiSO.FindProperty("_beaconPageText").objectReferenceValue = pageTxt;
+            uiSO.FindProperty("_beaconAssignSelfButton").objectReferenceValue = selfBtn;
+            uiSO.FindProperty("_beaconResetAllButton").objectReferenceValue = resetBtn;
+            uiSO.FindProperty("_beaconRefreshButton").objectReferenceValue = refreshBtn;
+            uiSO.FindProperty("_beaconPrevPageButton").objectReferenceValue = prevBtn;
+            uiSO.FindProperty("_beaconNextPageButton").objectReferenceValue = nextBtn;
+            AssignObjectArray(uiSO.FindProperty("_beaconPlayerButtons"), playerBtns);
+            AssignObjectArray(uiSO.FindProperty("_beaconPlayerButtonTexts"), playerBtnTexts);
+            uiSO.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        private static void AssignObjectArray(SerializedProperty prop, UnityEngine.Object[] objs)
+        {
+            if (prop == null || !prop.isArray || objs == null) return;
+            prop.arraySize = objs.Length;
+            for (int i = 0; i < objs.Length; i++)
+            {
+                prop.GetArrayElementAtIndex(i).objectReferenceValue = objs[i];
             }
         }
 
@@ -2707,7 +3076,7 @@ namespace AppleteaSystems.StageSyncSystem
     [InitializeOnLoad]
     public static class SSSPerformerPortableUI_AutoSetup
     {
-        private const string AutoSetupSessionKey = "SSS_PerformerPortableUI_AutoSetupDone_v5";
+        private const string AutoSetupSessionKey = "SSS_PerformerPortableUI_AutoSetupDone_v6";
 
         static SSSPerformerPortableUI_AutoSetup()
         {

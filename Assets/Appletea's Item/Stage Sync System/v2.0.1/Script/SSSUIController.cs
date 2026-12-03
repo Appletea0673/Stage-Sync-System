@@ -154,6 +154,67 @@ namespace AppleteaSystems.StageSyncSystem
         [Tooltip("Fallbackの定数を使用するラジオボタンToggle")]
         Toggle _delayFallbackToggle;
 
+        [Header("Playback Controls UI (Main UI)")]
+        [SerializeField]
+        [Tooltip("メインUI下部の再生状態テキスト")]
+        Text _playbackStateText;
+
+        [SerializeField]
+        [Tooltip("メインUI下部の再生/ForcePlayボタン")]
+        Button _playButton;
+
+        [SerializeField]
+        [Tooltip("メインUI下部の再生ボタンラベル")]
+        Text _playButtonText;
+
+        [SerializeField]
+        [Tooltip("メインUI下部の停止ボタン")]
+        Button _stopButton;
+
+        [SerializeField]
+        [Tooltip("メインUI下部の停止ボタンラベル")]
+        Text _stopButtonText;
+
+        [Header("Beacon Assignment UI (Settings > Delay Calculation)")]
+        [SerializeField]
+        Button[] _beaconSlotButtons;
+
+        [SerializeField]
+        Text[] _beaconSlotValueTexts;
+
+        [SerializeField]
+        Image[] _beaconSlotBgImages;
+
+        [SerializeField]
+        Button[] _beaconClearButtons;
+
+        [SerializeField]
+        Text _beaconPickerHeaderText;
+
+        [SerializeField]
+        Text _beaconPageText;
+
+        [SerializeField]
+        Button _beaconAssignSelfButton;
+
+        [SerializeField]
+        Button _beaconResetAllButton;
+
+        [SerializeField]
+        Button _beaconRefreshButton;
+
+        [SerializeField]
+        Button _beaconPrevPageButton;
+
+        [SerializeField]
+        Button _beaconNextPageButton;
+
+        [SerializeField]
+        Button[] _beaconPlayerButtons;
+
+        [SerializeField]
+        Text[] _beaconPlayerButtonTexts;
+
         // Status constants
         public const int LOAD_COLOR_DEFAULT = 0;
         public const int LOAD_COLOR_WARNING = 1;
@@ -199,6 +260,15 @@ namespace AppleteaSystems.StageSyncSystem
         [UdonSynced]
         bool _syncedIsFallbackDelay = false;
 
+        [UdonSynced]
+        int _syncedBeaconId0 = -1;
+
+        [UdonSynced]
+        int _syncedBeaconId1 = -1;
+
+        [UdonSynced]
+        int _syncedBeaconId2 = -1;
+
         // Local state
         bool _isUpdatingUI = false;
         bool _initialized = false;
@@ -210,6 +280,13 @@ namespace AppleteaSystems.StageSyncSystem
         bool _lockedIgnorePerformerError = false;
         bool _lockedForceLaunchAlways = false;
         bool _lockedForceFallbackDelay = false;
+        int _lockedBeaconId0 = -1;
+        int _lockedBeaconId1 = -1;
+        int _lockedBeaconId2 = -1;
+        int _selectedBeaconSlot = 0;
+        int _beaconPlayerPage = 0;
+        int[] _cachedPlayerIds = new int[0];
+        string[] _cachedPlayerNames = new string[0];
         Color _fallbackDefaultTextColor = new Color(0.3019608f, 0.3019608f, 0.3019608f, 1f);
         int[] _currentSortedIndices;
         int[] _manualOrderIndices;
@@ -382,6 +459,12 @@ namespace AppleteaSystems.StageSyncSystem
             {
                 RequestSerialization();
             }
+            RefreshBeaconAssignmentUI();
+        }
+
+        public override void OnPlayerLeft(VRCPlayerApi player)
+        {
+            RefreshBeaconAssignmentUI();
         }
 
         public override void OnDeserialization()
@@ -397,6 +480,9 @@ namespace AppleteaSystems.StageSyncSystem
                 _syncedIgnorePerformerError = _lockedIgnorePerformerError;
                 _syncedForceLaunchAlways = _lockedForceLaunchAlways;
                 _syncedForceFallbackDelay = _lockedForceFallbackDelay;
+                _syncedBeaconId0 = _lockedBeaconId0;
+                _syncedBeaconId1 = _lockedBeaconId1;
+                _syncedBeaconId2 = _lockedBeaconId2;
             }
 
             if (!string.IsNullOrEmpty(_syncedManualOrderPacked) && TryUnpackOrderString(_syncedManualOrderPacked, _manualOrderBuffer))
@@ -414,6 +500,7 @@ namespace AppleteaSystems.StageSyncSystem
         {
             _canOperateUI = canOperate;
             RefreshSettingsInteractableState();
+            RefreshPlaybackControlsUI();
         }
 
         public void SetSettingsLocked(bool locked)
@@ -427,9 +514,13 @@ namespace AppleteaSystems.StageSyncSystem
                 _lockedIgnorePerformerError = _syncedIgnorePerformerError;
                 _lockedForceLaunchAlways = _syncedForceLaunchAlways;
                 _lockedForceFallbackDelay = _syncedForceFallbackDelay;
+                _lockedBeaconId0 = _syncedBeaconId0;
+                _lockedBeaconId1 = _syncedBeaconId1;
+                _lockedBeaconId2 = _syncedBeaconId2;
             }
             _isSettingsLocked = locked;
             RefreshSettingsInteractableState();
+            RefreshPlaybackControlsUI();
         }
 
         public void RefreshSettingsInteractableState()
@@ -457,6 +548,8 @@ namespace AppleteaSystems.StageSyncSystem
 
             if (_delayDefaultToggle != null) _delayDefaultToggle.interactable = canEditSettings;
             if (_delayFallbackToggle != null) _delayFallbackToggle.interactable = canEditSettings;
+
+            RefreshBeaconAssignmentUI();
 
             if (_performerUIController != null)
             {
@@ -1380,6 +1473,379 @@ namespace AppleteaSystems.StageSyncSystem
 
         #endregion
 
+        #region Playback Controls (Main UI Play / ForcePlay / Stop)
+
+        public void OnPlayButtonClicked()
+        {
+            if (!_canOperateUI || _sssCore == null) return;
+            _sssCore.RequestPlayOrForceLaunch();
+        }
+
+        public void OnStopButtonClicked()
+        {
+            if (!_canOperateUI || _sssCore == null) return;
+            _sssCore.RequestStopFromUI();
+        }
+
+        public void RefreshPlaybackControlsUI()
+        {
+            InitializeIfNeeded();
+
+            bool isWaiting = _sssCore != null && _sssCore.IsWaitingForReady;
+            bool isLoadedStandby = _sssCore != null && _sssCore.IsLoadedStandby;
+            bool isPlaying = _sssCore != null && _sssCore.IsStagePlaying && !isWaiting && !isLoadedStandby;
+
+            string dirName = "---";
+            if (_sssCore != null && _sssCore.Directions != null)
+            {
+                int idx = _sssCore.PlayingObjectIndex;
+                if (idx >= 0 && idx < _sssCore.Directions.Length && _sssCore.Directions[idx] != null)
+                {
+                    dirName = _sssCore.Directions[idx].directionName;
+                }
+            }
+
+            if (_playbackStateText != null)
+            {
+                if (isWaiting)
+                {
+                    _playbackStateText.text = $"Loading : {dirName} ({_syncedReadyCount}/{_syncedTotalCount})";
+                }
+                else if (isLoadedStandby)
+                {
+                    _playbackStateText.text = $"Ready to Play : {dirName}";
+                }
+                else if (isPlaying)
+                {
+                    _playbackStateText.text = $"Playing : {dirName}";
+                }
+                else
+                {
+                    _playbackStateText.text = "Idle — Select a direction to load";
+                }
+            }
+
+            if (_playButton != null)
+            {
+                bool playEnabled = _canOperateUI && (isWaiting || isLoadedStandby);
+                _playButton.interactable = playEnabled;
+                Image playImg = _playButton.GetComponent<Image>();
+                if (playImg != null)
+                {
+                    if (isLoadedStandby)
+                    {
+                        playImg.color = new Color(0.180f, 0.620f, 0.357f, 1f); // #2E9E5B
+                    }
+                    else if (isWaiting)
+                    {
+                        playImg.color = new Color(0.902f, 0.494f, 0.133f, 1f); // #E67E22
+                    }
+                    else
+                    {
+                        playImg.color = new Color(0.302f, 0.302f, 0.302f, 0.65f);
+                    }
+                }
+            }
+
+            if (_playButtonText != null)
+            {
+                if (isWaiting) _playButtonText.text = "FORCE PLAY";
+                else if (isPlaying) _playButtonText.text = "PLAYING";
+                else _playButtonText.text = "PLAY";
+            }
+
+            if (_stopButton != null)
+            {
+                bool stopEnabled = _canOperateUI && (isWaiting || isLoadedStandby || isPlaying);
+                _stopButton.interactable = stopEnabled;
+                Image stopImg = _stopButton.GetComponent<Image>();
+                if (stopImg != null)
+                {
+                    stopImg.color = stopEnabled
+                        ? new Color(0.851f, 0.267f, 0.267f, 1f) // #D94444
+                        : new Color(0.302f, 0.302f, 0.302f, 0.65f);
+                }
+            }
+
+            if (_stopButtonText != null)
+            {
+                _stopButtonText.text = isWaiting ? "CANCEL" : "STOP";
+            }
+        }
+
+        #endregion
+
+        #region Beacon Assignment (3-Beacon Designation & Slot 0 Forced Performer)
+
+        public void OnSelectBeaconSlot0() { SelectBeaconSlot(0); }
+        public void OnSelectBeaconSlot1() { SelectBeaconSlot(1); }
+        public void OnSelectBeaconSlot2() { SelectBeaconSlot(2); }
+
+        private void SelectBeaconSlot(int slot)
+        {
+            if (slot < 0 || slot > 2) return;
+            _selectedBeaconSlot = slot;
+            RefreshBeaconAssignmentUI();
+        }
+
+        public void OnClearBeaconSlot0() { ClearBeaconSlot(0); }
+        public void OnClearBeaconSlot1() { ClearBeaconSlot(1); }
+        public void OnClearBeaconSlot2() { ClearBeaconSlot(2); }
+
+        private void ClearBeaconSlot(int slot)
+        {
+            if (IsSettingsLocked || !_canOperateUI) return;
+            TakeOwnership();
+            if (slot == 0) _syncedBeaconId0 = -1;
+            else if (slot == 1) _syncedBeaconId1 = -1;
+            else if (slot == 2) _syncedBeaconId2 = -1;
+
+            ApplyBeaconAssignmentToCore();
+            RequestSerialization();
+            RefreshBeaconAssignmentUI();
+        }
+
+        public void OnBeaconAssignSelfClicked()
+        {
+            if (IsSettingsLocked || !_canOperateUI) return;
+            if (!Utilities.IsValid(Networking.LocalPlayer)) return;
+            AssignPlayerToSelectedSlot(Networking.LocalPlayer.playerId);
+        }
+
+        public void OnBeaconResetAllClicked()
+        {
+            if (IsSettingsLocked || !_canOperateUI) return;
+            TakeOwnership();
+            _syncedBeaconId0 = -1;
+            _syncedBeaconId1 = -1;
+            _syncedBeaconId2 = -1;
+            ApplyBeaconAssignmentToCore();
+            RequestSerialization();
+            RefreshBeaconAssignmentUI();
+        }
+
+        public void OnBeaconRefreshClicked()
+        {
+            RefreshBeaconAssignmentUI();
+        }
+
+        public void OnBeaconPrevPageClicked()
+        {
+            if (_beaconPlayerPage > 0)
+            {
+                _beaconPlayerPage--;
+                RefreshBeaconAssignmentUI();
+            }
+        }
+
+        public void OnBeaconNextPageClicked()
+        {
+            int pageSize = _beaconPlayerButtons != null && _beaconPlayerButtons.Length > 0 ? _beaconPlayerButtons.Length : 8;
+            int totalPages = Mathf.Max(1, Mathf.CeilToInt((float)_cachedPlayerIds.Length / pageSize));
+            if (_beaconPlayerPage + 1 < totalPages)
+            {
+                _beaconPlayerPage++;
+                RefreshBeaconAssignmentUI();
+            }
+        }
+
+        public void OnBeaconPlayerButtonClicked()
+        {
+            if (IsSettingsLocked || !_canOperateUI) return;
+            int row = FindBeaconPlayerSender();
+            if (row < 0) return;
+
+            int pageSize = _beaconPlayerButtons != null && _beaconPlayerButtons.Length > 0 ? _beaconPlayerButtons.Length : 8;
+            int dataIdx = (_beaconPlayerPage * pageSize) + row;
+            if (dataIdx < 0 || dataIdx >= _cachedPlayerIds.Length) return;
+
+            AssignPlayerToSelectedSlot(_cachedPlayerIds[dataIdx]);
+        }
+
+        private int FindBeaconPlayerSender()
+        {
+            if (_beaconPlayerButtons == null) return -1;
+            for (int i = 0; i < _beaconPlayerButtons.Length; i++)
+            {
+                if (_beaconPlayerButtons[i] != null && !_beaconPlayerButtons[i].enabled)
+                {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        private void AssignPlayerToSelectedSlot(int playerId)
+        {
+            TakeOwnership();
+            if (_syncedBeaconId0 == playerId) _syncedBeaconId0 = -1;
+            if (_syncedBeaconId1 == playerId) _syncedBeaconId1 = -1;
+            if (_syncedBeaconId2 == playerId) _syncedBeaconId2 = -1;
+
+            if (_selectedBeaconSlot == 0) _syncedBeaconId0 = playerId;
+            else if (_selectedBeaconSlot == 1) _syncedBeaconId1 = playerId;
+            else if (_selectedBeaconSlot == 2) _syncedBeaconId2 = playerId;
+
+            ApplyBeaconAssignmentToCore();
+            RequestSerialization();
+            RefreshBeaconAssignmentUI();
+        }
+
+        private void ApplyBeaconAssignmentToCore()
+        {
+            if (_sssCore != null)
+            {
+                _sssCore.SetDesignatedBeacons(_syncedBeaconId0, _syncedBeaconId1, _syncedBeaconId2);
+            }
+        }
+
+        public void RefreshBeaconAssignmentUI()
+        {
+            InitializeIfNeeded();
+
+            int count = VRCPlayerApi.GetPlayerCount();
+            if (count > 0)
+            {
+                VRCPlayerApi[] rawPlayers = new VRCPlayerApi[count];
+                VRCPlayerApi.GetPlayers(rawPlayers);
+
+                int validCount = 0;
+                for (int i = 0; i < rawPlayers.Length; i++)
+                {
+                    if (Utilities.IsValid(rawPlayers[i])) validCount++;
+                }
+
+                _cachedPlayerIds = new int[validCount];
+                _cachedPlayerNames = new string[validCount];
+                int idx = 0;
+                for (int i = 0; i < rawPlayers.Length; i++)
+                {
+                    if (!Utilities.IsValid(rawPlayers[i])) continue;
+                    _cachedPlayerIds[idx] = rawPlayers[i].playerId;
+                    _cachedPlayerNames[idx] = rawPlayers[i].displayName;
+                    idx++;
+                }
+
+                // playerId 昇順ソート
+                for (int i = 1; i < _cachedPlayerIds.Length; i++)
+                {
+                    int keyId = _cachedPlayerIds[i];
+                    string keyName = _cachedPlayerNames[i];
+                    int j = i - 1;
+                    while (j >= 0 && _cachedPlayerIds[j] > keyId)
+                    {
+                        _cachedPlayerIds[j + 1] = _cachedPlayerIds[j];
+                        _cachedPlayerNames[j + 1] = _cachedPlayerNames[j];
+                        j--;
+                    }
+                    _cachedPlayerIds[j + 1] = keyId;
+                    _cachedPlayerNames[j + 1] = keyName;
+                }
+            }
+            else
+            {
+                _cachedPlayerIds = new int[0];
+                _cachedPlayerNames = new string[0];
+            }
+
+            bool canEdit = _canOperateUI && !IsSettingsLocked;
+            int[] slotIds = new int[] { _syncedBeaconId0, _syncedBeaconId1, _syncedBeaconId2 };
+
+            for (int s = 0; s < 3; s++)
+            {
+                int assignedId = slotIds[s];
+                string valText = "Auto";
+                if (assignedId >= 0)
+                {
+                    string foundName = FindCachedPlayerName(assignedId);
+                    valText = !string.IsNullOrEmpty(foundName) ? $"{foundName} (#{assignedId})" : $"Auto (Left #{assignedId})";
+                }
+
+                if (_beaconSlotValueTexts != null && s < _beaconSlotValueTexts.Length && _beaconSlotValueTexts[s] != null)
+                {
+                    _beaconSlotValueTexts[s].text = valText;
+                }
+                if (_beaconSlotBgImages != null && s < _beaconSlotBgImages.Length && _beaconSlotBgImages[s] != null)
+                {
+                    _beaconSlotBgImages[s].color = (_selectedBeaconSlot == s)
+                        ? new Color(0.31764707f, 0.1882353f, 0.81960785f, 1f)
+                        : new Color(0.24f, 0.24f, 0.27f, 1f);
+                }
+                if (_beaconSlotButtons != null && s < _beaconSlotButtons.Length && _beaconSlotButtons[s] != null)
+                {
+                    _beaconSlotButtons[s].interactable = _canOperateUI;
+                }
+                if (_beaconClearButtons != null && s < _beaconClearButtons.Length && _beaconClearButtons[s] != null)
+                {
+                    _beaconClearButtons[s].interactable = canEdit && assignedId >= 0;
+                }
+            }
+
+            if (_beaconPickerHeaderText != null)
+            {
+                _beaconPickerHeaderText.text = _selectedBeaconSlot == 0
+                    ? "Assigning -> Slot 1 (Performer Beacon)"
+                    : $"Assigning -> Slot {_selectedBeaconSlot + 1} (Beacon {_selectedBeaconSlot + 1})";
+            }
+
+            if (_beaconAssignSelfButton != null) _beaconAssignSelfButton.interactable = canEdit;
+            if (_beaconResetAllButton != null) _beaconResetAllButton.interactable = canEdit;
+            if (_beaconRefreshButton != null) _beaconRefreshButton.interactable = _canOperateUI;
+
+            int pageSize = _beaconPlayerButtons != null && _beaconPlayerButtons.Length > 0 ? _beaconPlayerButtons.Length : 8;
+            int totalPages = Mathf.Max(1, Mathf.CeilToInt((float)_cachedPlayerIds.Length / pageSize));
+            if (_beaconPlayerPage >= totalPages) _beaconPlayerPage = totalPages - 1;
+            if (_beaconPlayerPage < 0) _beaconPlayerPage = 0;
+
+            if (_beaconPageText != null)
+            {
+                _beaconPageText.text = $"Page {_beaconPlayerPage + 1}/{totalPages} ({_cachedPlayerIds.Length}P)";
+            }
+            if (_beaconPrevPageButton != null) _beaconPrevPageButton.interactable = _canOperateUI && _beaconPlayerPage > 0;
+            if (_beaconNextPageButton != null) _beaconNextPageButton.interactable = _canOperateUI && (_beaconPlayerPage + 1 < totalPages);
+
+            if (_beaconPlayerButtons != null)
+            {
+                for (int r = 0; r < _beaconPlayerButtons.Length; r++)
+                {
+                    Button rowBtn = _beaconPlayerButtons[r];
+                    if (rowBtn == null) continue;
+
+                    int dataIdx = (_beaconPlayerPage * pageSize) + r;
+                    bool hasPlayer = dataIdx >= 0 && dataIdx < _cachedPlayerIds.Length;
+                    rowBtn.gameObject.SetActive(hasPlayer);
+
+                    if (hasPlayer)
+                    {
+                        int pid = _cachedPlayerIds[dataIdx];
+                        string pName = _cachedPlayerNames[dataIdx];
+                        string badge = "";
+                        if (pid == _syncedBeaconId0) badge = " [Slot 1: Perf]";
+                        else if (pid == _syncedBeaconId1) badge = " [Slot 2]";
+                        else if (pid == _syncedBeaconId2) badge = " [Slot 3]";
+
+                        if (_beaconPlayerButtonTexts != null && r < _beaconPlayerButtonTexts.Length && _beaconPlayerButtonTexts[r] != null)
+                        {
+                            _beaconPlayerButtonTexts[r].text = $"#{pid}  {pName}{badge}";
+                        }
+                        rowBtn.interactable = canEdit;
+                    }
+                }
+            }
+        }
+
+        private string FindCachedPlayerName(int playerId)
+        {
+            if (_cachedPlayerIds == null || _cachedPlayerNames == null) return "";
+            for (int i = 0; i < _cachedPlayerIds.Length; i++)
+            {
+                if (_cachedPlayerIds[i] == playerId) return _cachedPlayerNames[i];
+            }
+            return "";
+        }
+
+        #endregion
+
         #region Internal UI Sync & Helpers
 
         private void ApplyAllToUIAndCore()
@@ -1387,8 +1853,11 @@ namespace AppleteaSystems.StageSyncSystem
             SyncUITogglesFromState();
             ApplyForceLaunchStateToCoreAndUI();
             ApplyDelayCalculationSettingToCoreAndUI();
+            ApplyBeaconAssignmentToCore();
             ApplySortOrderToPlaylist();
             RefreshStatusUI();
+            RefreshPlaybackControlsUI();
+            RefreshBeaconAssignmentUI();
         }
 
         private void SyncUITogglesFromState()

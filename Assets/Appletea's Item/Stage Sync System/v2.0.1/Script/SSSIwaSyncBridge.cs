@@ -110,6 +110,15 @@ namespace AppleteaSystems.StageSyncSystem
             }
         }
 
+        public void PauseDirect()
+        {
+            BaseVRCVideoPlayer player = GetActiveVideoPlayer();
+            if (player != null)
+            {
+                player.Pause();
+            }
+        }
+
         public void StopDirect()
         {
             if (_unityVideoPlayer == null && _avProVideoPlayer == null)
@@ -127,6 +136,10 @@ namespace AppleteaSystems.StageSyncSystem
         }
 #else
         public void SeekDirect(float targetTime)
+        {
+        }
+
+        public void PauseDirect()
         {
         }
 
@@ -174,6 +187,11 @@ namespace AppleteaSystems.StageSyncSystem
         public override void OnPlayerStop()
         {
             if (_sssCore != null) _sssCore.OnVideoStop();
+        }
+
+        public override void OnChangeURL()
+        {
+            if (_sssCore != null) _sssCore.OnIwaSyncUrlChanged();
         }
 #endif
     }

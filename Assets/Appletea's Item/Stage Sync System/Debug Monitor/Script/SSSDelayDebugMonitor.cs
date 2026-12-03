@@ -131,10 +131,27 @@ namespace AppleteaSystems.StageSyncSystem
             int fallbackMs = _sssCore.AudienceDelaysMs;
             float appliedOffsetMs = _sssCore.DebugAppliedOffsetSeconds * 1000f;
 
-            bool isStageActive = _sssCore.IsStagePlaying && !_sssCore.IsWaitingForReady;
+            bool isStageActive = _sssCore.IsStagePlaying && !_sssCore.IsWaitingForReady && !_sssCore.IsLoadedStandby;
             string stageStateStr = _sssCore.IsWaitingForReady
                 ? "<color=#FFFF00>Loading/Waiting</color>"
-                : (isStageActive ? "<color=#00FF88>Playing</color>" : "<color=#AAAAAA>Idle</color>");
+                : (_sssCore.IsLoadedStandby
+                    ? "<color=#00DDFF>Ready (Standby)</color>"
+                    : (isStageActive ? "<color=#00FF88>Playing</color>" : "<color=#AAAAAA>Idle</color>"));
+
+            int beaconIdx = _sssCore.LocalBeaconIndex;
+            string beaconRoleStr = "None";
+            if (beaconIdx == 0)
+            {
+                beaconRoleStr = _sssCore.IsLocalForcedPerformerBeacon ? "<color=#D088FF>PerfBeacon(Slot1)</color>" : "Beacon#1";
+            }
+            else if (beaconIdx == 1)
+            {
+                beaconRoleStr = _sssCore.BeaconPlayerId1 >= 0 ? "Beacon(Slot2)" : "AutoBeacon#2";
+            }
+            else if (beaconIdx == 2)
+            {
+                beaconRoleStr = _sssCore.BeaconPlayerId2 >= 0 ? "Beacon(Slot3)" : "AutoBeacon#3";
+            }
 
             float videoTime = _sssCore.DebugCurrentVideoTime;
             float targetTime = _sssCore.DebugTargetStageVideoTime;
@@ -161,7 +178,7 @@ namespace AppleteaSystems.StageSyncSystem
             text += "--------------------------------------------------------------------------------\n";
             text += "<b>[Test 1: Internal Delay & Video/Timeline Sync]</b>\n";
             text += $"CalcNetDelay: <b>{netDelayMs} ms</b> | BaseSysDelay: <b>{baseSysMs} ms</b> (TotalCalc: {netDelayMs + baseSysMs} ms | FallbackConst: {fallbackMs} ms)\n";
-            text += $"AppliedOffset: <b>{appliedOffsetMs:+0.0;-0.0;0.0} ms</b> | State: {stageStateStr}\n";
+            text += $"AppliedOffset: <b>{appliedOffsetMs:+0.0;-0.0;0.0} ms</b> | State: {stageStateStr} | Beacon: {beaconRoleStr}\n";
             text += $"VideoTime: {videoTime:F3}s | TargetTime: {targetTime:F3}s | BaseStageTime: {unshiftedTime:F3}s | TLTime: {timelineTime:F3}s\n";
             text += $"VideoShift(vs Base): <b>{videoShiftMs:+0.0;-0.0;0.0} ms</b> | ";
             text += $"SeekErr(vs Target): <color={seekErrColor}><b>{videoSeekErrMs:+0.0;-0.0;0.0} ms</b></color> | ";
@@ -292,9 +309,10 @@ namespace AppleteaSystems.StageSyncSystem
             string modeStr = _sssCore.IsCurrentlyUsingFallbackDelay() ? "Fallback" : "Operational";
             string roleStr = _sssCore.IsPerformer ? "Performer" : "Audience";
             int netDelayMs = Mathf.RoundToInt(_sssCore.NetworkDelay * 1000f);
+            int beaconIdx = _sssCore.LocalBeaconIndex;
 
             Debug.Log(
-                $"[SSS-Debug-Test1] Trigger={triggerReason} | Local={localInfo} | Role={roleStr} | Mode={modeStr} | " +
+                $"[SSS-Debug-Test1] Trigger={triggerReason} | Local={localInfo} | Role={roleStr} | Mode={modeStr} | BeaconIdx={beaconIdx} | " +
                 $"CalcNetDelay={netDelayMs}ms | BaseSysDelay={_sssCore.BaseSystemDelayMs}ms | FallbackConst={_sssCore.AudienceDelaysMs}ms | " +
                 $"AppliedOffset={appliedOffsetMs:F1}ms | VideoShift={videoShiftMs:F1}ms | SeekErr={videoSeekErrMs:F1}ms | TimelineDiff={timelineDiffMs:F1}ms | " +
                 $"VideoTime={videoTime:F3}s | TargetTime={targetTime:F3}s | TLTime={timelineTime:F3}s"
