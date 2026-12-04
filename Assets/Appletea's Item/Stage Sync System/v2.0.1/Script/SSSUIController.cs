@@ -1703,6 +1703,11 @@ namespace AppleteaSystems.StageSyncSystem
         {
             InitializeIfNeeded();
 
+            // プレイヤーリストが非表示の間は全プレイヤー走査・ソート・文字列生成をスキップし、開始時等の不要なスパイクを防ぐ
+            bool isBeaconUIVisible = (_beaconPickerHeaderText != null && _beaconPickerHeaderText.gameObject.activeInHierarchy) ||
+                                     (_beaconPageText != null && _beaconPageText.gameObject.activeInHierarchy);
+            if (!isBeaconUIVisible) return;
+
             int count = VRCPlayerApi.GetPlayerCount();
             if (count > 0)
             {

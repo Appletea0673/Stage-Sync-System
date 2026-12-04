@@ -699,95 +699,116 @@ namespace AppleteaSystems.StageSyncSystem
             }
         }
 
-        internal static void SetupMainUIPlaybackControls(Transform root, SSSUIController uiController, SerializedObject uiSO, VRC.Udon.UdonBehaviour uiUdon)
+        internal static void SetupMainUIPlaybackControls(Transform root, SSSUIController uiController, SerializedObject uiSO, VRC.Udon.UdonBehaviour uiUdon, bool forceResetLayout = false)
         {
             if (root == null || uiController == null || uiSO == null || uiUdon == null) return;
             Transform playlistMenu = root.Find("UI/Canvas/Panel/Playlist Menu");
             if (playlistMenu == null) return;
-
-            Transform scrollViewTrans = playlistMenu.Find("Scroll View");
-            if (scrollViewTrans != null)
-            {
-                RectTransform svRect = scrollViewTrans.GetComponent<RectTransform>();
-                if (svRect != null)
-                {
-                    svRect.anchoredPosition = new Vector2(440f, -640f);
-                    svRect.sizeDelta = new Vector2(880f, 1280f);
-                }
-            }
 
             Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             if (font == null) font = Resources.GetBuiltinResource<Font>("Arial.ttf");
             Sprite roundedSprite = AssetDatabase.LoadAssetAtPath<Sprite>(AssetDatabase.GUIDToAssetPath("9af44d402feae2245837a6dbcfd10ab2"));
 
             Transform controlsTrans = playlistMenu.Find("PlaybackControls");
-            GameObject controlsGO = controlsTrans != null ? controlsTrans.gameObject : CreateUIElement("PlaybackControls", playlistMenu);
-            RectTransform controlsRect = controlsGO.GetComponent<RectTransform>();
-            controlsRect.anchorMin = new Vector2(0f, 1f);
-            controlsRect.anchorMax = new Vector2(1f, 1f);
-            controlsRect.pivot = new Vector2(0.5f, 1f);
-            controlsRect.anchoredPosition = new Vector2(0f, -1296f);
-            controlsRect.sizeDelta = new Vector2(0f, 190f);
+            bool isNewlyCreated = controlsTrans == null;
+            bool applyLayout = isNewlyCreated || forceResetLayout;
 
-            Image controlsBg = controlsGO.GetComponent<Image>();
-            if (controlsBg == null) controlsBg = controlsGO.AddComponent<Image>();
-            controlsBg.color = new Color(0.82f, 0.82f, 0.84f, 1f);
-            controlsBg.raycastTarget = false;
-            if (roundedSprite != null)
+            if (applyLayout)
             {
-                controlsBg.sprite = roundedSprite;
-                controlsBg.type = Image.Type.Sliced;
-                controlsBg.pixelsPerUnitMultiplier = 2f;
+                Transform scrollViewTrans = playlistMenu.Find("Scroll View");
+                if (scrollViewTrans != null)
+                {
+                    RectTransform svRect = scrollViewTrans.GetComponent<RectTransform>();
+                    if (svRect != null)
+                    {
+                        svRect.anchoredPosition = new Vector2(440f, -640f);
+                        svRect.sizeDelta = new Vector2(880f, 1280f);
+                    }
+                }
+            }
+
+            GameObject controlsGO = controlsTrans != null ? controlsTrans.gameObject : CreateUIElement("PlaybackControls", playlistMenu);
+            if (applyLayout)
+            {
+                RectTransform controlsRect = controlsGO.GetComponent<RectTransform>();
+                controlsRect.anchorMin = new Vector2(0f, 1f);
+                controlsRect.anchorMax = new Vector2(1f, 1f);
+                controlsRect.pivot = new Vector2(0.5f, 1f);
+                controlsRect.anchoredPosition = new Vector2(0f, -1296f);
+                controlsRect.sizeDelta = new Vector2(0f, 190f);
+
+                Image controlsBg = controlsGO.GetComponent<Image>();
+                if (controlsBg == null) controlsBg = controlsGO.AddComponent<Image>();
+                controlsBg.color = new Color(0.82f, 0.82f, 0.84f, 1f);
+                controlsBg.raycastTarget = false;
+                if (roundedSprite != null)
+                {
+                    controlsBg.sprite = roundedSprite;
+                    controlsBg.type = Image.Type.Sliced;
+                    controlsBg.pixelsPerUnitMultiplier = 2f;
+                }
             }
 
             Transform stateTrans = controlsGO.transform.Find("StateText");
+            bool stateNew = stateTrans == null;
             Text stateText = stateTrans != null
                 ? stateTrans.GetComponent<Text>()
                 : CreateTextElement("StateText", controlsGO.transform, font, "Idle — Select a direction to load", 24, TextAnchor.MiddleLeft, new Color(0.3019608f, 0.3019608f, 0.3019608f, 1f));
-            stateText.fontStyle = FontStyle.Bold;
-            stateText.raycastTarget = false;
-            RectTransform stateRect = stateText.GetComponent<RectTransform>();
-            stateRect.anchorMin = new Vector2(0f, 1f);
-            stateRect.anchorMax = new Vector2(1f, 1f);
-            stateRect.pivot = new Vector2(0.5f, 1f);
-            stateRect.anchoredPosition = new Vector2(0f, -12f);
-            stateRect.sizeDelta = new Vector2(-36f, 44f);
+            if (stateNew || forceResetLayout)
+            {
+                stateText.fontStyle = FontStyle.Bold;
+                stateText.raycastTarget = false;
+                RectTransform stateRect = stateText.GetComponent<RectTransform>();
+                stateRect.anchorMin = new Vector2(0f, 1f);
+                stateRect.anchorMax = new Vector2(1f, 1f);
+                stateRect.pivot = new Vector2(0.5f, 1f);
+                stateRect.anchoredPosition = new Vector2(0f, -12f);
+                stateRect.sizeDelta = new Vector2(-36f, 44f);
+            }
 
             Transform playTrans = controlsGO.transform.Find("PlayButton");
+            bool playNew = playTrans == null;
             Button playBtn = playTrans != null
                 ? playTrans.GetComponent<Button>()
                 : CreateActionButton("PlayButton", controlsGO.transform, font, "PLAY", 28, new Color(0.302f, 0.302f, 0.302f, 0.65f));
-            RectTransform playRect = playBtn.GetComponent<RectTransform>();
-            playRect.anchorMin = new Vector2(0f, 0f);
-            playRect.anchorMax = new Vector2(0.5f, 0f);
-            playRect.pivot = new Vector2(0.5f, 0f);
-            playRect.offsetMin = new Vector2(18f, 16f);
-            playRect.offsetMax = new Vector2(-8f, 120f);
-            Image playImg = playBtn.GetComponent<Image>();
-            if (playImg != null && roundedSprite != null)
+            if (playNew || forceResetLayout)
             {
-                playImg.sprite = roundedSprite;
-                playImg.type = Image.Type.Sliced;
-                playImg.pixelsPerUnitMultiplier = 2f;
+                RectTransform playRect = playBtn.GetComponent<RectTransform>();
+                playRect.anchorMin = new Vector2(0f, 0f);
+                playRect.anchorMax = new Vector2(0.5f, 0f);
+                playRect.pivot = new Vector2(0.5f, 0f);
+                playRect.offsetMin = new Vector2(18f, 16f);
+                playRect.offsetMax = new Vector2(-8f, 120f);
+                Image playImg = playBtn.GetComponent<Image>();
+                if (playImg != null && roundedSprite != null)
+                {
+                    playImg.sprite = roundedSprite;
+                    playImg.type = Image.Type.Sliced;
+                    playImg.pixelsPerUnitMultiplier = 2f;
+                }
             }
             Text playTxt = playBtn.GetComponentInChildren<Text>(true);
 
             Transform stopTrans = controlsGO.transform.Find("StopButton");
+            bool stopNew = stopTrans == null;
             Button stopBtn = stopTrans != null
                 ? stopTrans.GetComponent<Button>()
                 : CreateActionButton("StopButton", controlsGO.transform, font, "STOP", 28, new Color(0.302f, 0.302f, 0.302f, 0.65f));
-            RectTransform stopRect = stopBtn.GetComponent<RectTransform>();
-            stopRect.anchorMin = new Vector2(0.5f, 0f);
-            stopRect.anchorMax = new Vector2(1f, 0f);
-            stopRect.pivot = new Vector2(0.5f, 0f);
-            stopRect.offsetMin = new Vector2(8f, 16f);
-            stopRect.offsetMax = new Vector2(-18f, 120f);
-            Image stopImg = stopBtn.GetComponent<Image>();
-            if (stopImg != null && roundedSprite != null)
+            if (stopNew || forceResetLayout)
             {
-                stopImg.sprite = roundedSprite;
-                stopImg.type = Image.Type.Sliced;
-                stopImg.pixelsPerUnitMultiplier = 2f;
+                RectTransform stopRect = stopBtn.GetComponent<RectTransform>();
+                stopRect.anchorMin = new Vector2(0.5f, 0f);
+                stopRect.anchorMax = new Vector2(1f, 0f);
+                stopRect.pivot = new Vector2(0.5f, 0f);
+                stopRect.offsetMin = new Vector2(8f, 16f);
+                stopRect.offsetMax = new Vector2(-18f, 120f);
+                Image stopImg = stopBtn.GetComponent<Image>();
+                if (stopImg != null && roundedSprite != null)
+                {
+                    stopImg.sprite = roundedSprite;
+                    stopImg.type = Image.Type.Sliced;
+                    stopImg.pixelsPerUnitMultiplier = 2f;
+                }
             }
             Text stopTxt = stopBtn.GetComponentInChildren<Text>(true);
 
@@ -803,7 +824,7 @@ namespace AppleteaSystems.StageSyncSystem
             uiSO.ApplyModifiedPropertiesWithoutUndo();
         }
 
-        internal static void SetupBeaconAssignmentUI(Transform root, SSSUIController uiController, SerializedObject uiSO, VRC.Udon.UdonBehaviour uiUdon)
+        internal static void SetupBeaconAssignmentUI(Transform root, SSSUIController uiController, SerializedObject uiSO, VRC.Udon.UdonBehaviour uiUdon, bool forceResetLayout = false)
         {
             if (root == null || uiController == null || uiSO == null || uiUdon == null) return;
             Transform delayCalcRoot = root.Find("UI/Canvas/Panel/Settings Menu/Delay Calculation");
@@ -815,13 +836,17 @@ namespace AppleteaSystems.StageSyncSystem
             Sprite pillSprite = AssetDatabase.LoadAssetAtPath<Sprite>(AssetDatabase.GUIDToAssetPath("66dedc5f5aa13774a96eeb074a0de05c"));
 
             Transform secTrans = delayCalcRoot.Find("BeaconAssignmentSection");
+            bool applyLayout = (secTrans == null) || forceResetLayout;
             GameObject secGO = secTrans != null ? secTrans.gameObject : CreateUIElement("BeaconAssignmentSection", delayCalcRoot);
-            RectTransform secRect = secGO.GetComponent<RectTransform>();
-            secRect.anchorMin = new Vector2(0f, 0f);
-            secRect.anchorMax = new Vector2(1f, 0f);
-            secRect.pivot = new Vector2(0.5f, 1f);
-            secRect.anchoredPosition = new Vector2(0f, -24f);
-            secRect.sizeDelta = new Vector2(0f, 860f);
+            if (applyLayout)
+            {
+                RectTransform secRect = secGO.GetComponent<RectTransform>();
+                secRect.anchorMin = new Vector2(0f, 0f);
+                secRect.anchorMax = new Vector2(1f, 0f);
+                secRect.pivot = new Vector2(0.5f, 1f);
+                secRect.anchoredPosition = new Vector2(0f, -24f);
+                secRect.sizeDelta = new Vector2(0f, 860f);
+            }
 
             LayoutElement secLE = secGO.GetComponent<LayoutElement>();
             if (secLE == null) secLE = secGO.AddComponent<LayoutElement>();
@@ -1469,14 +1494,20 @@ namespace AppleteaSystems.StageSyncSystem
             }
             phGO.SetActive(false);
 
-            // 既存の SortItem_* を削除して最新の directionList に合わせて再生成
-            for (int i = contentGO.transform.childCount - 1; i >= 0; i--)
+            // 既存の SortItem_* を可能な限り再利用して UdonSharpEditorUtility.RunBehaviourSetup の MissingReferenceException を防止する
+            List<GameObject> existingSortItems = new List<GameObject>();
+            for (int i = 0; i < contentGO.transform.childCount; i++)
             {
                 Transform child = contentGO.transform.GetChild(i);
                 if (child != phGO.transform)
                 {
-                    DestroyImmediate(child.gameObject);
+                    existingSortItems.Add(child.gameObject);
                 }
+            }
+            for (int i = existingSortItems.Count - 1; i >= count; i--)
+            {
+                DestroyImmediate(existingSortItems[i]);
+                existingSortItems.RemoveAt(i);
             }
 
             List<SSSManualSortItem> generatedItems = new List<SSSManualSortItem>(count);
@@ -1485,7 +1516,10 @@ namespace AppleteaSystems.StageSyncSystem
                 DirectionObject dirObj = directionList[i];
                 string dirTitle = dirObj != null ? dirObj.directionName : $"Direction {i + 1}";
 
-                GameObject itemGO = CreateUIElement($"SortItem_{i}", contentGO.transform);
+                GameObject itemGO = (i < existingSortItems.Count && existingSortItems[i] != null)
+                    ? existingSortItems[i]
+                    : CreateUIElement($"SortItem_{i}", contentGO.transform);
+                itemGO.name = $"SortItem_{i}";
                 RectTransform itemRect = itemGO.GetComponent<RectTransform>();
                 itemRect.anchorMin = new Vector2(0f, 1f);
                 itemRect.anchorMax = new Vector2(1f, 1f);
@@ -1493,7 +1527,7 @@ namespace AppleteaSystems.StageSyncSystem
                 itemRect.anchoredPosition = new Vector2(0f, -i * stride);
                 itemRect.sizeDelta = new Vector2(0f, itemHeight);
 
-                Image itemBg = itemGO.AddComponent<Image>();
+                Image itemBg = itemGO.GetComponent<Image>() ?? itemGO.AddComponent<Image>();
                 itemBg.color = new Color(0.3019608f, 0.3019608f, 0.3019608f, 1f);
                 itemBg.raycastTarget = false;
                 if (roundedSprite != null)
@@ -1504,14 +1538,15 @@ namespace AppleteaSystems.StageSyncSystem
                 }
 
                 // DragHandleIcon (≡)
-                GameObject handleGO = CreateUIElement("DragHandleIcon", itemGO.transform);
+                Transform handleTrans = itemGO.transform.Find("DragHandleIcon");
+                GameObject handleGO = handleTrans != null ? handleTrans.gameObject : CreateUIElement("DragHandleIcon", itemGO.transform);
                 RectTransform handleRect = handleGO.GetComponent<RectTransform>();
                 handleRect.anchorMin = new Vector2(0f, 0f);
                 handleRect.anchorMax = new Vector2(0f, 1f);
                 handleRect.pivot = new Vector2(0.5f, 0.5f);
                 handleRect.offsetMin = new Vector2(14f, 12f);
                 handleRect.offsetMax = new Vector2(50f, -12f);
-                Image handleImg = handleGO.AddComponent<Image>();
+                Image handleImg = handleGO.GetComponent<Image>() ?? handleGO.AddComponent<Image>();
                 handleImg.color = new Color(1f, 1f, 1f, 0.16f);
                 handleImg.raycastTarget = false;
                 if (pillSprite != null)
@@ -1520,13 +1555,20 @@ namespace AppleteaSystems.StageSyncSystem
                     handleImg.type = Image.Type.Sliced;
                     handleImg.pixelsPerUnitMultiplier = 2.5f;
                 }
-                Text handleTxt = CreateTextElement("GripSymbol", handleGO.transform, font, "≡", 26, TextAnchor.MiddleCenter, new Color(1f, 1f, 1f, 0.85f));
-                handleTxt.raycastTarget = false;
-                SetStretchRect(handleTxt.GetComponent<RectTransform>(), 0f, 0f, 0f, 0f);
+                if (handleGO.transform.Find("GripSymbol") == null)
+                {
+                    Text handleTxt = CreateTextElement("GripSymbol", handleGO.transform, font, "≡", 26, TextAnchor.MiddleCenter, new Color(1f, 1f, 1f, 0.85f));
+                    handleTxt.raycastTarget = false;
+                    SetStretchRect(handleTxt.GetComponent<RectTransform>(), 0f, 0f, 0f, 0f);
+                }
 
                 // OrderNumberText ("01", "02"...)
                 string rankText = (i + 1) < 10 ? $"0{i + 1}" : (i + 1).ToString();
-                Text orderNumText = CreateTextElement("OrderNumberText", itemGO.transform, font, rankText, 24, TextAnchor.MiddleCenter, new Color(0.78f, 0.74f, 1f, 1f));
+                Transform orderNumTrans = itemGO.transform.Find("OrderNumberText");
+                Text orderNumText = orderNumTrans != null
+                    ? orderNumTrans.GetComponent<Text>()
+                    : CreateTextElement("OrderNumberText", itemGO.transform, font, rankText, 24, TextAnchor.MiddleCenter, new Color(0.78f, 0.74f, 1f, 1f));
+                orderNumText.text = rankText;
                 orderNumText.fontStyle = FontStyle.Bold;
                 orderNumText.raycastTarget = false;
                 RectTransform numRect = orderNumText.GetComponent<RectTransform>();
@@ -1537,7 +1579,11 @@ namespace AppleteaSystems.StageSyncSystem
                 numRect.offsetMax = new Vector2(114f, 0f);
 
                 // DirectionTitleText
-                Text titleText = CreateTextElement("DirectionTitleText", itemGO.transform, font, dirTitle, 24, TextAnchor.MiddleLeft, Color.white);
+                Transform titleTrans = itemGO.transform.Find("DirectionTitleText");
+                Text titleText = titleTrans != null
+                    ? titleTrans.GetComponent<Text>()
+                    : CreateTextElement("DirectionTitleText", itemGO.transform, font, dirTitle, 24, TextAnchor.MiddleLeft, Color.white);
+                titleText.text = dirTitle;
                 titleText.raycastTarget = false;
                 RectTransform titleRect = titleText.GetComponent<RectTransform>();
                 titleRect.anchorMin = new Vector2(0f, 0f);
@@ -1547,7 +1593,10 @@ namespace AppleteaSystems.StageSyncSystem
                 titleRect.offsetMax = new Vector2(-148f, -4f);
 
                 // MoveUpButton (▲)
-                Button upBtn = CreateActionButton("MoveUpButton", itemGO.transform, font, "▲", 20, new Color(0.20f, 0.20f, 0.22f, 1f));
+                Transform upTrans = itemGO.transform.Find("MoveUpButton");
+                Button upBtn = upTrans != null
+                    ? upTrans.GetComponent<Button>()
+                    : CreateActionButton("MoveUpButton", itemGO.transform, font, "▲", 20, new Color(0.20f, 0.20f, 0.22f, 1f));
                 RectTransform upRect = upBtn.GetComponent<RectTransform>();
                 upRect.anchorMin = new Vector2(1f, 0.5f);
                 upRect.anchorMax = new Vector2(1f, 0.5f);
@@ -1565,7 +1614,10 @@ namespace AppleteaSystems.StageSyncSystem
                 if (upTxt != null) upTxt.raycastTarget = false;
 
                 // MoveDownButton (▼)
-                Button downBtn = CreateActionButton("MoveDownButton", itemGO.transform, font, "▼", 20, new Color(0.20f, 0.20f, 0.22f, 1f));
+                Transform downTrans = itemGO.transform.Find("MoveDownButton");
+                Button downBtn = downTrans != null
+                    ? downTrans.GetComponent<Button>()
+                    : CreateActionButton("MoveDownButton", itemGO.transform, font, "▼", 20, new Color(0.20f, 0.20f, 0.22f, 1f));
                 RectTransform downRect = downBtn.GetComponent<RectTransform>();
                 downRect.anchorMin = new Vector2(1f, 0.5f);
                 downRect.anchorMax = new Vector2(1f, 0.5f);
@@ -1582,8 +1634,12 @@ namespace AppleteaSystems.StageSyncSystem
                 Text downTxt = downBtn.GetComponentInChildren<Text>(true);
                 if (downTxt != null) downTxt.raycastTarget = false;
 
-                // SSSManualSortItem コンポーネント付与・結線
-                SSSManualSortItem sortItem = itemGO.AddUdonSharpComponent<SSSManualSortItem>();
+                // SSSManualSortItem コンポーネント付与・再利用結線
+                SSSManualSortItem sortItem = itemGO.GetComponent<SSSManualSortItem>();
+                if (sortItem == null)
+                {
+                    sortItem = itemGO.AddUdonSharpComponent<SSSManualSortItem>();
+                }
                 VRC.Udon.UdonBehaviour itemUdon = UdonSharpEditorUtility.GetBackingUdonBehaviour(sortItem);
                 if (itemUdon != null) itemUdon.SyncMethod = Networking.SyncType.None;
 
@@ -3165,6 +3221,21 @@ namespace AppleteaSystems.StageSyncSystem
 
             SessionState.SetBool(AutoSetupSessionKey, true);
             ExecuteSetup(dirController, false);
+        }
+
+        [MenuItem("Tools/Stage Sync System/Reset Generated UI Layouts")]
+        public static void ResetGeneratedUILayoutsMenu()
+        {
+            DirectionController dirController = UnityEngine.Object.FindObjectOfType<DirectionController>(true);
+            if (dirController == null) return;
+            SSSUIController uiController = dirController.GetComponentInChildren<SSSUIController>(true);
+            if (uiController == null) return;
+            SerializedObject uiSO = new SerializedObject(uiController);
+            VRC.Udon.UdonBehaviour uiUdon = UdonSharpEditorUtility.GetBackingUdonBehaviour(uiController);
+            StageSyncSystem_Editor.SetupMainUIPlaybackControls(dirController.transform, uiController, uiSO, uiUdon, forceResetLayout: true);
+            StageSyncSystem_Editor.SetupBeaconAssignmentUI(dirController.transform, uiController, uiSO, uiUdon, forceResetLayout: true);
+            UdonSharpEditorUtility.CopyProxyToUdon(uiController);
+            Debug.Log("[Stage Sync System] Generated UI layouts reset to defaults.");
         }
 
         [MenuItem("Tools/Stage Sync System/Setup Performer Portable UI")]
