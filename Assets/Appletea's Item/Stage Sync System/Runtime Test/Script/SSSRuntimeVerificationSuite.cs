@@ -44,6 +44,23 @@ namespace AppleteaSystems.StageSyncSystem
             set => _overlayText = value;
         }
 
+        void Start()
+        {
+            Debug.Log($"[SSS-RT] Initialized | Core={_sssCore != null}");
+            if (_sssCore == null)
+            {
+                Debug.LogWarning("[SSS-RT] WARNING: _sssCore is null! Please bind SSSCore in Inspector or run 'Create Runtime Verification Suite in Scene'.");
+                if (_overlayText != null) _overlayText.text = "[SSS-RT] ERROR: _sssCore is null!";
+                return;
+            }
+
+            Debug.Log("[SSS-RT] Ready (Waiting for stage load...)");
+            if (_overlayText != null)
+            {
+                _overlayText.text = "[SSS-RT] Ready (Waiting for stage load...)";
+            }
+        }
+
         void Update()
         {
             if (_sssCore == null) return;
@@ -116,9 +133,15 @@ namespace AppleteaSystems.StageSyncSystem
                 _assertPerformerExcludedPass = true;
                 _assertForcedPerfAppliedPass = true;
                 _wasForcedPerfSlot0 = _sssCore.IsLocalForcedPerformerBeacon;
+                if (_overlayText != null) _overlayText.text = "[SSS-RT] Phase: Loading...";
+            }
+            else if (newPhase == 2)
+            {
+                if (_overlayText != null) _overlayText.text = "[SSS-RT] Phase: LoadedStandby (Ready to Play)";
             }
             else if (newPhase == 3)
             {
+                if (_overlayText != null) _overlayText.text = "[SSS-RT] Phase: Playing...";
                 // 実演者ビーコン除外チェック
                 if (_sssCore.BeaconPlayerId0 >= 0 && !_sssCore.IsLocalForcedPerformerBeacon && _sssCore.IsInsidePerformerArea)
                 {
@@ -151,7 +174,7 @@ namespace AppleteaSystems.StageSyncSystem
                 $"  [ASSERT] PostStageRecalc: {(postRecalcPass ? "PASS" : "FAIL")} (joinedOrLeft={_hadPlayerJoinOrLeaveDuringStage}, recalcCount={_sssCore.PostStageLatencyRecalcCount})\n" +
                 $"  [ASSERT] PerformerExcludedFromAutoBeacon: {(_assertPerformerExcludedPass ? "PASS" : "FAIL")}\n" +
                 $"  [ASSERT] ForcedPerformerSlot0AppliedAndRestored: {((_assertForcedPerfAppliedPass && forcedRestoredPass) ? "PASS" : "FAIL")}\n" +
-                $"  [HITCH] LoadingMax={_loadingMaxMs:F1}ms(>{33}ms:{_loadingSpikes33}) | StandbyMax={_standbyMaxMs:F1}ms(>{33}ms:{_standbySpikes33}) | PlayStart0.5sMax={_playStartMaxMs:F1}ms(>{33}ms:{_playStartSpikes33}) | SteadyMax={_playingSteadyMaxMs:F1}ms(>{33}ms:{_playingSteadySpikes33})\n" +
+                $"  [HITCH] LoadingMax={_loadingMaxMs:F1}ms(>33ms:{_loadingSpikes33}) | StandbyMax={_standbyMaxMs:F1}ms(>33ms:{_standbySpikes33}) | PlayStart0.5sMax={_playStartMaxMs:F1}ms(>33ms:{_playStartSpikes33}) | SteadyMax={_playingSteadyMaxMs:F1}ms(>33ms:{_playingSteadySpikes33})\n" +
                 $"  [TRACE] LastAbortReason='{_sssCore.LastAbortReason}' | LastVideoError='{_sssCore.LastVideoErrorSummary}'";
 
             Debug.Log(summary);

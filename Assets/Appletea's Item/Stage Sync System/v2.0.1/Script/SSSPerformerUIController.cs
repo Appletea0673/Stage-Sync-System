@@ -192,6 +192,14 @@ namespace AppleteaSystems.StageSyncSystem
         private bool _initialized = false;
         private Collider[] _canvasColliders;
 
+        private const int TRIGGER_STATE_IDLE = 0;
+        private const int TRIGGER_STATE_RED = 1;
+        private const int TRIGGER_STATE_ORANGE = 2;
+        private const int TRIGGER_STATE_GREEN = 3;
+
+        private int _lastReadyCount = 0;
+        private int _lastTotalCount = 0;
+
         // 待機選択中（Next Cue）はテンプレートの鮮やかな紫色(#5130D1)、非選択ボタンは暗めのグレー
         private readonly Color _selectedButtonColor = new Color(0.31805217f, 0.18970275f, 0.8207547f, 1f);
         private readonly Color _normalButtonColor = new Color(0.24f, 0.24f, 0.28f, 1f);
@@ -631,13 +639,15 @@ namespace AppleteaSystems.StageSyncSystem
                 else
                 {
                     _performerTrigger.SetPerformerPickupable(true);
-                    if (!isIdle && !isLoadedStandby)
+                    if (isPlaying)
                     {
-                        // ロード開始時・上演開始時はホルスターへ帰還済みとする（LoadedStandby中は壇上持ち出し＆任意タイミングPlayを許可）
+                        // 上演開始時はホルスターへ帰還（Loading中およびLoadedStandby中は壇上持ち出しを許可）
                         _performerTrigger.ReturnToHolster();
                     }
                 }
             }
+
+            RefreshTriggerStatusVisual();
 
             // 3. 親機 Canvas と状態別パネルの表示・Collider制御
             if (!showCanvas)
@@ -756,6 +766,7 @@ namespace AppleteaSystems.StageSyncSystem
             if (sender < 0) return;
 
             OnSelectStandbyDirection(sender);
+            StartLoadingStandbyDirection(sender);
         }
 
         private int FindSender()
@@ -784,11 +795,35 @@ namespace AppleteaSystems.StageSyncSystem
             RefreshPlaylistVisuals();
         }
 
+        public void StartLoadingStandbyDirection(int objectIndex)
+        {
+            InitializeIfNeeded();
+            if (_sssCore == null || !_sssCore.IsPerformer) return;
+            if (_sssCore.IsLoadingOrPlaying) return;
+
+            int dirCount = GetDirectionCount();
+            if (objectIndex < 0 || objectIndex >= dirCount) return;
+
+            _standbyObjectIndex = objectIndex;
+            _hasUserSelectedStandby = true;
+            RefreshPlaylistVisuals();
+
+            bool ignoreThreshold = _mainUIController != null && _mainUIController.IgnoreThresholdError;
+            bool ignorePerformer = _mainUIController != null && _mainUIController.IgnorePerformerError;
+
+            _sssCore.SendCustomNetworkEvent(
+                NetworkEventTarget.Owner,
+                nameof(SSSCore.NetRequestStartFromPerformer),
+                _standbyObjectIndex,
+                ignoreThreshold,
+                ignorePerformer
+            );
+        }
+
         public bool TryFireStandbyDirection()
         {
             InitializeIfNeeded();
-            if (_sssCore == null) return false;
-            if (!_sssCore.IsPerformer) return false;
+            if (_sssCore == null || !_sssCore.IsPerformer) return false;
 
             if (_sssCore.IsLoadedStandby)
             {
@@ -800,24 +835,110 @@ namespace AppleteaSystems.StageSyncSystem
                 return true;
             }
 
-            if (_sssCore.IsWaitingForReady || _sssCore.IsStagePlaying) return false;
+            if (_sssCore.IsWaitingForReady)
+            {
+                if (EvaluateTriggerState() == TRIGGER_STATE_GREEN)
+                {
+                    _sssCore.SendCustomNetworkEvent(
+                        NetworkEventTarget.Owner,
+                        nameof(SSSCore.NetRequestForceLaunchNow),
+                        _sssCore.PlaybackSessionId
+                    );
+                    return true;
+                }
+                return false;
+            }
 
-            EnsureValidStandbyIndex();
-            int dirCount = GetDirectionCount();
-            if (_standbyObjectIndex < 0 || _standbyObjectIndex >= dirCount) return false;
+            return false;
+        }
 
-            // メインUIのForce Launch状態をそのまま反映してSSSCore Ownerへ開始リクエストを送信
-            bool ignoreThreshold = _mainUIController != null && _mainUIController.IgnoreThresholdError;
-            bool ignorePerformer = _mainUIController != null && _mainUIController.IgnorePerformerError;
+        public int EvaluateTriggerState()
+        {
+            if (_sssCore == null || (!_sssCore.IsWaitingForReady && !_sssCore.IsLoadedStandby))
+            {
+                return TRIGGER_STATE_IDLE;
+            }
 
-            _sssCore.SendCustomNetworkEvent(
-                NetworkEventTarget.Owner,
-                nameof(SSSCore.NetRequestStartFromPerformer),
-                _standbyObjectIndex,
-                ignoreThreshold,
-                ignorePerformer
-            );
-            return true;
+            if (_sssCore.IsLoadedStandby)
+            {
+                return TRIGGER_STATE_GREEN;
+            }
+
+            int readyCount = _mainUIController != null ? _mainUIController.SyncedReadyCount : _lastReadyCount;
+            int totalCount = _mainUIController != null ? _mainUIController.SyncedTotalCount : _lastTotalCount;
+            float thresholdPercent = Mathf.Clamp(_sssCore.ErrorAbortThresholdPercent, 0f, 100f);
+            float thresholdRatio = thresholdPercent / 100f;
+
+            bool ignoreThreshold = _sssCore.IgnoreThresholdErrorActive || (_mainUIController != null && _mainUIController.IgnoreThresholdError);
+            bool ignorePerformer = _sssCore.IgnorePerformerErrorActive || (_mainUIController != null && _mainUIController.IgnorePerformerError);
+
+            bool hasPerformer = _mainUIController != null ? _mainUIController.HasPerformerInStatus : _sssCore.IsPerformer;
+            bool performerReady = _mainUIController != null && _mainUIController.IsPerformerReadyInStatus;
+            bool performerError = _mainUIController != null && _mainUIController.IsPerformerErrorInStatus;
+
+            bool allLoaded = totalCount > 0 && readyCount >= totalCount;
+            bool thresholdMet = allLoaded || (totalCount > 0 && (((float)(totalCount - readyCount) / totalCount) < thresholdRatio));
+            bool performerConditionMet = !hasPerformer || performerReady;
+
+            if (ignoreThreshold && ignorePerformer)
+            {
+                return TRIGGER_STATE_GREEN;
+            }
+            if (ignoreThreshold)
+            {
+                return performerConditionMet ? TRIGGER_STATE_GREEN : TRIGGER_STATE_RED;
+            }
+            if (ignorePerformer)
+            {
+                return (allLoaded || thresholdMet) ? TRIGGER_STATE_GREEN : TRIGGER_STATE_RED;
+            }
+
+            if (allLoaded && performerConditionMet)
+            {
+                return TRIGGER_STATE_GREEN;
+            }
+            if (performerError)
+            {
+                return TRIGGER_STATE_RED;
+            }
+            if (thresholdMet)
+            {
+                return TRIGGER_STATE_ORANGE;
+            }
+            return TRIGGER_STATE_RED;
+        }
+
+        public void RefreshTriggerStatusVisual()
+        {
+            if (_performerTrigger == null) return;
+
+            int state = EvaluateTriggerState();
+            Color targetColor = Color.white;
+            bool emitGlow = false;
+
+            if (state == TRIGGER_STATE_RED)
+            {
+                targetColor = _mainUIController != null
+                    ? _mainUIController.StatusBelowThresholdColor
+                    : new Color(0.90588236f, 0.29803923f, 0.23529412f, 1f);
+                emitGlow = true;
+            }
+            else if (state == TRIGGER_STATE_ORANGE)
+            {
+                targetColor = _mainUIController != null
+                    ? _mainUIController.StatusPartialColor
+                    : new Color(0.9019608f, 0.49411765f, 0.13333334f, 1f);
+                emitGlow = true;
+            }
+            else if (state == TRIGGER_STATE_GREEN)
+            {
+                targetColor = _mainUIController != null
+                    ? _mainUIController.StatusReadyColor
+                    : new Color(0.180f, 0.620f, 0.357f, 1f);
+                emitGlow = true;
+            }
+
+            _performerTrigger.SetStatusVisual(state, targetColor, emitGlow);
         }
 
         private void EnsureValidStandbyIndex()
@@ -954,11 +1075,7 @@ namespace AppleteaSystems.StageSyncSystem
             int initialTotal = VRCPlayerApi.GetPlayerCount();
             OnLoadProgressUpdated(0, initialTotal);
             RefreshStatusFromMainUI();
-
-            if (_performerTrigger != null)
-            {
-                _performerTrigger.ReturnToHolster();
-            }
+            RefreshTriggerStatusVisual();
 
             RefreshViewState();
         }
@@ -979,6 +1096,8 @@ namespace AppleteaSystems.StageSyncSystem
         public void OnLoadProgressUpdated(int readyCount, int totalCount)
         {
             InitializeIfNeeded();
+            _lastReadyCount = readyCount;
+            _lastTotalCount = totalCount;
 
             // 1. Loading Bar (0.0〜1.0) & Percentage (例: 75%)
             float ratio = 0f;
@@ -1019,6 +1138,8 @@ namespace AppleteaSystems.StageSyncSystem
             {
                 _loadingProgressText.text = $"Loaded: {countStr}";
             }
+
+            RefreshTriggerStatusVisual();
         }
 
         public void RefreshStatusFromMainUI()
@@ -1082,6 +1203,8 @@ namespace AppleteaSystems.StageSyncSystem
             {
                 _playingDelayStatusText.text = delayText;
             }
+
+            RefreshTriggerStatusVisual();
         }
 
         public void OnStagePlaybackStarted(int objectIndex, int sessionId)
@@ -1276,6 +1399,7 @@ namespace AppleteaSystems.StageSyncSystem
             }
 
             _isUpdatingUI = false;
+            RefreshTriggerStatusVisual();
         }
 
         public void SyncWithMainUI()
@@ -1342,6 +1466,7 @@ namespace AppleteaSystems.StageSyncSystem
                 _positionLockIcon.SetActive(_isPositionLocked);
             }
             _isUpdatingUI = false;
+            RefreshTriggerStatusVisual();
         }
 
         #endregion
@@ -1428,6 +1553,7 @@ namespace AppleteaSystems.StageSyncSystem
                 _emergencyStopButton.interactable = _isStopSafetyUnlocked;
             }
             _isUpdatingUI = false;
+            RefreshTriggerStatusVisual();
         }
 
         #endregion

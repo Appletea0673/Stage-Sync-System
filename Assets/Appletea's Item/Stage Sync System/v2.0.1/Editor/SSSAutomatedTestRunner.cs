@@ -51,36 +51,91 @@ namespace AppleteaSystems.StageSyncSystem
             Check("Diagnostics: SSSCore.PlaybackLatencyRpcCount exists", coreType.GetProperty("PlaybackLatencyRpcCount", flags) != null);
             Check("Diagnostics: SSSCore.LastAbortReason exists", coreType.GetProperty("LastAbortReason", flags) != null);
 
-            // 3. IwaSync LoadURL 直後 Pause 契約 & Editor保護確認
+            // 3. IwaSync LoadURL 直後 Pause 契約, YamaPlayer 1st-Load 修正, Editor 保護確認
             string[] coreFiles = AssetDatabase.FindAssets("SSSCore t:MonoScript");
             bool hasPauseAfterPlayUrl = false;
+            bool hasIwaErrorRetryHeadroom = false;
+            bool hasIwaOnVideoReadyGuard = false;
+            bool hasIwaClockTimeRestore = false;
+            bool hasYamaReadyTimeout25 = false;
+            bool hasYamaRetryableSuppress = false;
+            string coreSource = string.Empty;
             foreach (string guid in coreFiles)
             {
                 string path = AssetDatabase.GUIDToAssetPath(guid);
                 if (!path.Contains("v2.0.1")) continue;
                 string src = File.ReadAllText(path);
+                coreSource = src;
                 int idxPlay = src.IndexOf("Iwasync_core.PlayURL(_MODE_STREAM, dir.videoURL);", StringComparison.Ordinal);
                 if (idxPlay >= 0)
                 {
                     string tail = src.Substring(idxPlay, Math.Min(200, src.Length - idxPlay));
                     hasPauseAfterPlayUrl = tail.Contains("Iwasync_core.Pause();");
                 }
+                hasIwaErrorRetryHeadroom = src.Contains("Iwasync_core.errorRetry > 0") && src.Contains("Time.time - _loadingStartTime + 6.5f < ReadyTimeout");
+                hasIwaOnVideoReadyGuard = src.Contains("if (IsUsingIwaSync())") && src.Contains("public override void OnVideoReady()");
+                hasIwaClockTimeRestore = src.Contains("Iwasync_core.clockTime = _stageStartServerTime;");
+                hasYamaReadyTimeout25 = src.Contains("float ReadyTimeout = 25.0f;");
+                hasYamaRetryableSuppress = src.Contains("videoError != VideoError.AccessDenied");
             }
             Check("IwaSync Fix: Iwasync_core.Pause() called immediately after PlayURL", hasPauseAfterPlayUrl);
+            Check("IwaSync Fix: SSSCore.EnsureNonOwnerIwaSyncLoad exists", coreType.GetMethod("EnsureNonOwnerIwaSyncLoad", flags) != null);
+            Check("IwaSync Fix: OnVideoError waits for iwaSync3 retry within ReadyTimeout", hasIwaErrorRetryHeadroom);
+            Check("IwaSync Fix: OnVideoReady suppresses premature Ready on IwaSync", hasIwaOnVideoReadyGuard);
+            Check("IwaSync Fix: OnVideoStart restores clockTime to prevent 9.2s rollback", hasIwaClockTimeRestore);
+
+            Type iwaBridgeType = typeof(SSSIwaSyncBridge);
+            Check("IwaSync Bridge API: SeekDirect / PauseDirect / StopDirect exist",
+                iwaBridgeType.GetMethod("SeekDirect", flags) != null &&
+                iwaBridgeType.GetMethod("PauseDirect", flags) != null &&
+                iwaBridgeType.GetMethod("StopDirect", flags) != null);
+#if SSS_IWASYNC
+            Check("IwaSync Bridge API: OnChangeURL exists", iwaBridgeType.GetMethod("OnChangeURL", flags) != null);
+#endif
+            Check("YamaPlayer Fix: SSSCore.EnsureNonOwnerYamaLoad exists", coreType.GetMethod("EnsureNonOwnerYamaLoad", flags) != null);
+            Check("YamaPlayer Fix: Default ReadyTimeout >= 25s", hasYamaReadyTimeout25);
+            Check("YamaPlayer Fix: OnVideoError suppresses retryable YamaPlayer errors", hasYamaRetryableSuppress);
 
             string[] editorFiles = AssetDatabase.FindAssets("StageSyncSystem_Editor t:MonoScript");
-            bool hasLayoutProtect = false;
+            bool hasNoCreateUIElement = true;
+            bool hasNoAutoSaveScenes = true;
             bool hasSortReuse = false;
+            string editorSource = string.Empty;
             foreach (string guid in editorFiles)
             {
                 string path = AssetDatabase.GUIDToAssetPath(guid);
                 if (!path.Contains("v2.0.1")) continue;
                 string src = File.ReadAllText(path);
-                hasLayoutProtect = src.Contains("bool forceResetLayout = false");
+                editorSource = src;
+                hasNoCreateUIElement = !src.Contains("CreateUIElement(") && !src.Contains("BuildPerformerCanvasHierarchy(");
+                hasNoAutoSaveScenes = !src.Contains("SaveOpenScenes(");
                 hasSortReuse = src.Contains("existingSortItems");
             }
-            Check("Editor Fix: Generated UI preserves manual layout unless forceResetLayout", hasLayoutProtect);
+            Check("Editor Policy: No automatic UI generation (CreateUIElement/BuildPerformerCanvasHierarchy removed)", hasNoCreateUIElement);
+            Check("Editor Policy: No automatic SaveOpenScenes on domain reload", hasNoAutoSaveScenes);
             Check("Editor Fix: SetupRuntimeManualSorter reuses existing SortItems", hasSortReuse);
+
+            // Runtime Verification Suite ProgramAsset 確認
+            Check("Runtime Suite: SSSRuntimeVerificationSuite ProgramAsset ready",
+                UdonSharpEditor.UdonSharpEditorUtility.GetUdonSharpProgramAsset(typeof(SSSRuntimeVerificationSuite)) != null);
+
+            // Performer Trigger 状態マシン & Force Launch 例外ルール単体テスト
+            Check("Performer Trigger API: SSSPerformerTrigger.SetStatusVisual exists",
+                typeof(SSSPerformerTrigger).GetMethod("SetStatusVisual", flags) != null);
+            Check("Performer Trigger API: SSSPerformerUIController.RefreshTriggerStatusVisual exists",
+                typeof(SSSPerformerUIController).GetMethod("RefreshTriggerStatusVisual", flags) != null);
+
+            Check("Trigger State: Idle -> Neutral(0)", SimulateTriggerState(false, false, 0, 3, 50f, false, false, true, false, false) == 0);
+            Check("Trigger State: LoadedStandby -> Green(3)", SimulateTriggerState(false, true, 2, 3, 50f, false, false, true, true, false) == 3);
+            Check("Trigger State: Strict 0/3 -> Red(1)", SimulateTriggerState(true, false, 0, 3, 50f, false, false, true, false, false) == 1);
+            Check("Trigger State: Strict 1/3 (<50% ready) -> Red(1)", SimulateTriggerState(true, false, 1, 3, 50f, false, false, true, false, false) == 1);
+            Check("Trigger State: Strict 2/3 (>=threshold, not 100%) -> Orange(2)", SimulateTriggerState(true, false, 2, 3, 50f, false, false, true, false, false) == 2);
+            Check("Trigger State: Strict 3/3 (perf ready) -> Green(3)", SimulateTriggerState(true, false, 3, 3, 50f, false, false, true, true, false) == 3);
+            Check("Trigger State: Strict 2/3 (perf error) -> Red(1)", SimulateTriggerState(true, false, 2, 3, 50f, false, false, true, false, true) == 1);
+            Check("Trigger State: IgnoreThreshold 1/3 (perf ready) -> Green(3)", SimulateTriggerState(true, false, 1, 3, 50f, true, false, true, true, false) == 3);
+            Check("Trigger State: IgnoreThreshold 1/3 (perf NOT ready) -> Red(1)", SimulateTriggerState(true, false, 1, 3, 50f, true, false, true, false, false) == 1);
+            Check("Trigger State: IgnorePerformer 2/3 (perf error) -> Green(3)", SimulateTriggerState(true, false, 2, 3, 50f, false, true, true, false, true) == 3);
+            Check("Trigger State: IgnoreBoth 0/3 -> Green(3)", SimulateTriggerState(true, false, 0, 3, 50f, true, true, true, false, true) == 3);
 
             // 4. ビーコン3名指定アルゴリズム単体テスト（全指定・一部指定時の実演者除外・退室フォールバック）
             int[] players = { 1, 2, 3, 4, 5 }; // P1=Performer, P2..P5=Audience
@@ -96,6 +151,19 @@ namespace AppleteaSystems.StageSyncSystem
             Check("Beacon Designation Case B (Slot0=2, P4=Slot2)", SimulateBeaconIndex(4, players, performers, 2, -1, -1) == 2);
 
             Check("Beacon Designation Case C (Left player fallback P1=0)", SimulateBeaconIndex(1, players, performers, 99, -1, -1) == 0);
+
+            // 4b. YamaPlayer 待機判定・ビルド時ガード・RuntimeSuite ログ回帰テスト
+            Check("YamaPlayer Fix: SSSCore has no !IsVideoPlayerPlaying() guard on YamaPlayer",
+                !string.IsNullOrEmpty(coreSource) && !coreSource.Contains("IsUsingYamaPlayer() && !IsVideoPlayerPlaying()"));
+            Check("YamaPlayer Fix: SSSCore.IsVideoPlayerLoadedForStandby exists",
+                coreType.GetMethod("IsVideoPlayerLoadedForStandby", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance) != null);
+            Check("Build Fix: StageSyncSystem_Editor guards AddUdonSharpComponent during build",
+                !string.IsNullOrEmpty(editorSource) && editorSource.Contains("BuildPipeline.isBuildingPlayer"));
+
+            string runtimeSuitePath = Path.GetFullPath("Assets/Appletea's Item/Stage Sync System/Runtime Test/Script/SSSRuntimeVerificationSuite.cs");
+            string runtimeSuiteSource = File.Exists(runtimeSuitePath) ? File.ReadAllText(runtimeSuitePath) : string.Empty;
+            Check("Runtime Suite: SSSRuntimeVerificationSuite logs [SSS-RT] Ready in Start()",
+                runtimeSuiteSource.Contains("Debug.Log(\"[SSS-RT] Ready (Waiting for stage load...)\");"));
 
             // 5. 双方向クロックスキュー相殺 & 三角測量数学テスト
             int skewA = 120, skewB = -70, skewC = 10;
@@ -230,6 +298,36 @@ namespace AppleteaSystems.StageSyncSystem
                 }
             }
             return 3;
+        }
+
+        private static int SimulateTriggerState(
+            bool isWaiting,
+            bool isLoadedStandby,
+            int readyCount,
+            int totalCount,
+            float thresholdPercent,
+            bool ignoreThreshold,
+            bool ignorePerformer,
+            bool hasPerformer,
+            bool performerReady,
+            bool performerError)
+        {
+            if (!isWaiting && !isLoadedStandby) return 0;
+            if (isLoadedStandby) return 3;
+
+            float thresholdRatio = Mathf.Clamp(thresholdPercent, 0f, 100f) / 100f;
+            bool allLoaded = totalCount > 0 && readyCount >= totalCount;
+            bool thresholdMet = allLoaded || (totalCount > 0 && (((float)(totalCount - readyCount) / totalCount) < thresholdRatio));
+            bool performerConditionMet = !hasPerformer || performerReady;
+
+            if (ignoreThreshold && ignorePerformer) return 3;
+            if (ignoreThreshold) return performerConditionMet ? 3 : 1;
+            if (ignorePerformer) return (allLoaded || thresholdMet) ? 3 : 1;
+
+            if (allLoaded && performerConditionMet) return 3;
+            if (performerError) return 1;
+            if (thresholdMet) return 2;
+            return 1;
         }
     }
 

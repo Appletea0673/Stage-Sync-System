@@ -320,6 +320,13 @@ namespace AppleteaSystems.StageSyncSystem
 
         public int SyncedReadyCount => _syncedReadyCount;
         public int SyncedTotalCount => _syncedTotalCount;
+        public int SyncedPerformerStatus => _syncedPerformerStatus;
+        public bool HasPerformerInStatus => _syncedPerformerStatus != PERFORMER_STATUS_NONE;
+        public bool IsPerformerReadyInStatus => _syncedPerformerStatus == PERFORMER_STATUS_LOADED;
+        public bool IsPerformerErrorInStatus => _syncedPerformerStatus == PERFORMER_STATUS_ERROR;
+        public Color StatusBelowThresholdColor => ParseHexColor(_loadedBelowThresholdColorCode, new Color(0.90588236f, 0.29803923f, 0.23529412f, 1f));
+        public Color StatusPartialColor => ParseHexColor(_loadedPartialColorCode, new Color(0.9019608f, 0.49411765f, 0.13333334f, 1f));
+        public Color StatusReadyColor => new Color(0.180f, 0.620f, 0.357f, 1f);
         public bool IgnoreThresholdError => _syncedIgnoreThreshold;
         public bool IgnorePerformerError => _syncedIgnorePerformerError;
         public bool ForceLaunchAlways => _syncedForceLaunchAlways;
@@ -1394,6 +1401,11 @@ namespace AppleteaSystems.StageSyncSystem
 
             // 有効期間フォームの操作有効/無効は Toggle.interactable のみで制御（レイアウト崩れ防止のため SetActive は変更しない）
             RefreshSettingsInteractableState();
+
+            if (_performerUIController != null)
+            {
+                _performerUIController.RefreshTriggerStatusVisual();
+            }
         }
 
         private void UpdateSlideSwitchVisual(Toggle toggle, bool isOn)

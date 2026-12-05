@@ -82,7 +82,7 @@ namespace AppleteaSystems.StageSyncSystem
 
         [SerializeField]
         [Tooltip("Maximum seconds to wait for all players to finish loading the video")]
-        float ReadyTimeout = 15.0f;
+        float ReadyTimeout = 25.0f;
 
         [SerializeField, Range(0f, 100f)]
         [Tooltip("Percentage of players failing to load required to abort stage playback (0-100%)")]
@@ -137,6 +137,8 @@ namespace AppleteaSystems.StageSyncSystem
         float _loadingStartTime = 0f;
         float _lastVideoPlayUrlTime = -10f;
         int _pendingLoadSessionId = -1;
+        int _nonOwnerYamaFallbackSessionId = -1;
+        int _nonOwnerIwaFallbackSessionId = -1;
         bool _isWaitingForCooldownLoad = false;
         bool _isInternalVideoStop = false;
         bool _pendingForceLaunchWhenOwnerReady = false;
@@ -253,6 +255,9 @@ namespace AppleteaSystems.StageSyncSystem
         public bool ForcedPerformerBeaconRestoredAfterSession => _forcedPerformerBeaconRestoredAfterSession;
         public bool IsInsidePerformerArea => _isInsidePerformerArea;
         public bool HasPendingLatencyUpdate => _hasPendingLatencyUpdate;
+        public float ErrorAbortThresholdPercent => ErrorAbortThreshold;
+        public bool IgnoreThresholdErrorActive => _ignoreThresholdError;
+        public bool IgnorePerformerErrorActive => _ignorePerformerError;
         public float CurrentVideoTime => GetCurrentVideoTime();
         public float CurrentVideoDuration => DebugVideoDuration;
 
@@ -612,7 +617,7 @@ namespace AppleteaSystems.StageSyncSystem
             _isLoadingPollScheduled = false;
             if (!_isWaitingForReady) return;
 
-            if (!_isWaitingForCooldownLoad && IsVideoPlayerPlaying() && IsCurrentDirectionTrackLoaded())
+            if (!_isWaitingForCooldownLoad && IsVideoPlayerLoadedForStandby() && IsCurrentDirectionTrackLoaded())
             {
                 MuteVideoPlayerForLoading();
                 if (!IsVideoPlayerPaused())
@@ -705,6 +710,14 @@ namespace AppleteaSystems.StageSyncSystem
                     // IwaSyncではOnVideoReady時点ではisPlayingがfalseであり動画ストリームの再生準備が未完了。
                     // またyt-dlpによる新URL解決中は旧ストリームのPrepareCompletedで発火する場合があるため、
                     // OnVideoStartが発火するまでPauseやReady報告は一切行わない。
+                    return;
+                }
+#endif
+#if SSS_YAMAPLAYER
+                if (IsUsingYamaPlayer())
+                {
+                    // YamaPlayerではOnVideoReady時点でPauseするとOnVideoStart発火が抑制される恐れがあり、
+                    // Controller.OnVideoStart側で_pausedに従って確実にPauseしてから通知されるためOnVideoStartまで待機する。
                     return;
                 }
 #endif
@@ -877,17 +890,21 @@ namespace AppleteaSystems.StageSyncSystem
                 if (_isWaitingForCooldownLoad || !IsCurrentDirectionTrackLoaded()) return;
 
 #if SSS_IWASYNC
-                // iwaSync3 が自動リトライを残している場合はリトライ完了を待ち、即座にエラー報告しない
+                // iwaSync3 が自動リトライを残しており、ReadyTimeout 内に完了する余裕がある場合は即座にエラー報告しない
                 if (IsUsingIwaSync() && Iwasync_core.errorRetry > 0 &&
-                    videoError != VideoError.AccessDenied && videoError != VideoError.InvalidURL)
+                    videoError != VideoError.AccessDenied && videoError != VideoError.InvalidURL &&
+                    (Time.time - _loadingStartTime + 6.5f < ReadyTimeout))
                 {
                     return;
                 }
 #endif
 #if SSS_YAMAPLAYER
-                // YamaPlayer が PlayerError の内部リトライを行う余裕がある場合は即座にエラー報告しない
-                if (IsUsingYamaPlayer() && videoError == VideoError.PlayerError &&
-                    (Time.time - _loadingStartTime + 3.0f < ReadyTimeout))
+                // YamaPlayer が内部リトライを行う余裕がある場合は即座にエラー報告しない (AccessDenied/InvalidURL/RateLimited以外)
+                if (IsUsingYamaPlayer() &&
+                    videoError != VideoError.AccessDenied &&
+                    videoError != VideoError.InvalidURL &&
+                    videoError != VideoError.RateLimited &&
+                    (Time.time - _loadingStartTime + 6.0f < ReadyTimeout))
                 {
                     return;
                 }
@@ -1018,6 +1035,8 @@ namespace AppleteaSystems.StageSyncSystem
             _hasPendingLatencyUpdate = false;
             _pendingForceLaunchWhenOwnerReady = false;
             _pendingForceLaunchSessionId = -1;
+            _nonOwnerYamaFallbackSessionId = -1;
+            _nonOwnerIwaFallbackSessionId = -1;
             _loadingStartTime = Time.time;
             _lastAbortReason = "";
             _lastVideoErrorSummary = "";
@@ -1047,6 +1066,58 @@ namespace AppleteaSystems.StageSyncSystem
 
         private void RequestVideoLoadForSession(int sessionId, int objectIndex, bool isOwnerLoad)
         {
+#if SSS_YAMAPLAYER
+            if (!isOwnerLoad && IsUsingYamaPlayer())
+            {
+                bool alreadyLoadingOrPlaying = IsCurrentDirectionTrackLoaded() &&
+                    (YamaPlayer_controller.IsLoading || YamaPlayer_controller.IsPlaying || (Time.time - YamaPlayer_controller.LastLoaded <= 3.0f));
+                if (alreadyLoadingOrPlaying)
+                {
+                    YamaPlayer_controller.OnVideoPause();
+                    MuteVideoPlayerForLoading();
+                    if (IsVideoPlayerPlaying())
+                    {
+                        PauseLocalVideoPlayerAtZero();
+                        ReportLocalPlayerReady();
+                    }
+                    return;
+                }
+
+                if (!IsCurrentDirectionTrackLoaded())
+                {
+                    StopLocalVideoPlayer();
+                }
+                _nonOwnerYamaFallbackSessionId = sessionId;
+                SendCustomEventDelayedSeconds(nameof(EnsureNonOwnerYamaLoad), 0.45f);
+                return;
+            }
+#endif
+#if SSS_IWASYNC
+            if (!isOwnerLoad && IsUsingIwaSync())
+            {
+                if (IsCurrentDirectionTrackLoaded() && Iwasync_core.isPlaying)
+                {
+                    MuteVideoPlayerForLoading();
+                    PauseLocalVideoPlayerAtZero();
+                    ReportLocalPlayerReady();
+                    return;
+                }
+                if (IsCurrentDirectionTrackLoaded() && Iwasync_core.isPrepared)
+                {
+                    MuteVideoPlayerForLoading();
+                    if (!Iwasync_core.paused) Iwasync_core.Pause();
+                    return;
+                }
+
+                if (!IsCurrentDirectionTrackLoaded())
+                {
+                    StopLocalVideoPlayer();
+                }
+                _nonOwnerIwaFallbackSessionId = sessionId;
+                SendCustomEventDelayedSeconds(nameof(EnsureNonOwnerIwaSyncLoad), 0.45f);
+                return;
+            }
+#endif
             // 既存の再生や先行クリックのYamaPlayer内部状態・_retryTargetUrlを即座にクリーン停止する
             StopLocalVideoPlayer();
 
@@ -1071,6 +1142,83 @@ namespace AppleteaSystems.StageSyncSystem
                     SendCustomEventDelayedSeconds(nameof(CheckReadyTimeout), waitSeconds + ReadyTimeout);
                 }
             }
+        }
+
+        public void EnsureNonOwnerYamaLoad()
+        {
+            if (!_isWaitingForReady || Networking.IsOwner(gameObject) || _nonOwnerYamaFallbackSessionId != _playbackSessionId) return;
+#if SSS_YAMAPLAYER
+            if (IsUsingYamaPlayer())
+            {
+                bool alreadyLoadingOrPlaying = IsCurrentDirectionTrackLoaded() &&
+                    (YamaPlayer_controller.IsLoading || IsVideoPlayerLoadedForStandby() || (Time.time - YamaPlayer_controller.LastLoaded <= 3.0f));
+                if (alreadyLoadingOrPlaying)
+                {
+                    YamaPlayer_controller.OnVideoPause();
+                    MuteVideoPlayerForLoading();
+                    if (IsVideoPlayerLoadedForStandby())
+                    {
+                        PauseLocalVideoPlayerAtZero();
+                        ReportLocalPlayerReady();
+                    }
+                    return;
+                }
+
+                float elapsed = Time.time - _lastVideoPlayUrlTime;
+                if (elapsed >= _VRC_VIDEO_LOAD_COOLDOWN)
+                {
+                    _isWaitingForCooldownLoad = false;
+                    _pendingLoadSessionId = -1;
+                    ExecuteVideoLoadNow(_playbackSessionId, _playingObjectIndex, false);
+                }
+                else
+                {
+                    _isWaitingForCooldownLoad = true;
+                    _pendingLoadSessionId = _playbackSessionId;
+                    float waitSeconds = (_VRC_VIDEO_LOAD_COOLDOWN - elapsed) + 0.05f;
+                    SendCustomEventDelayedSeconds(nameof(ProcessPendingVideoLoad), waitSeconds);
+                }
+            }
+#endif
+        }
+
+        public void EnsureNonOwnerIwaSyncLoad()
+        {
+            if (!_isWaitingForReady || Networking.IsOwner(gameObject) || _nonOwnerIwaFallbackSessionId != _playbackSessionId) return;
+#if SSS_IWASYNC
+            if (IsUsingIwaSync())
+            {
+                if (IsCurrentDirectionTrackLoaded() && Iwasync_core.isPlaying)
+                {
+                    MuteVideoPlayerForLoading();
+                    PauseLocalVideoPlayerAtZero();
+                    ReportLocalPlayerReady();
+                    return;
+                }
+                if (IsCurrentDirectionTrackLoaded() && Iwasync_core.isPrepared)
+                {
+                    MuteVideoPlayerForLoading();
+                    return;
+                }
+                if (IsCurrentDirectionTrackLoaded())
+                {
+                    float elapsed = Time.time - _lastVideoPlayUrlTime;
+                    if (elapsed >= _VRC_VIDEO_LOAD_COOLDOWN)
+                    {
+                        _isWaitingForCooldownLoad = false;
+                        _pendingLoadSessionId = -1;
+                        ExecuteVideoLoadNow(_playbackSessionId, _playingObjectIndex, false);
+                    }
+                    else
+                    {
+                        _isWaitingForCooldownLoad = true;
+                        _pendingLoadSessionId = _playbackSessionId;
+                        float waitSeconds = (_VRC_VIDEO_LOAD_COOLDOWN - elapsed) + 0.05f;
+                        SendCustomEventDelayedSeconds(nameof(ProcessPendingVideoLoad), waitSeconds);
+                    }
+                }
+            }
+#endif
         }
 
         public void ProcessPendingVideoLoad()
@@ -1115,7 +1263,7 @@ namespace AppleteaSystems.StageSyncSystem
                 if (IsUsingYamaPlayer())
                 {
                     bool alreadyLoadingOrPlaying = IsCurrentDirectionTrackLoaded() &&
-                        (YamaPlayer_controller.IsLoading || IsVideoPlayerPlaying() || (Time.time - YamaPlayer_controller.LastLoaded <= 2.0f));
+                        (YamaPlayer_controller.IsLoading || IsVideoPlayerLoadedForStandby() || (Time.time - YamaPlayer_controller.LastLoaded <= 2.0f));
                     if (!alreadyLoadingOrPlaying)
                     {
                         YamaPlayer_controller.OnVideoPause();
@@ -1126,7 +1274,7 @@ namespace AppleteaSystems.StageSyncSystem
                         );
                         YamaPlayer_controller.PlayTrack(track);
                     }
-                    else if (IsVideoPlayerPlaying())
+                    else if (IsVideoPlayerLoadedForStandby())
                     {
                         MuteVideoPlayerForLoading();
                         PauseLocalVideoPlayerAtZero();
@@ -1146,6 +1294,12 @@ namespace AppleteaSystems.StageSyncSystem
                         MuteVideoPlayerForLoading();
                         PauseLocalVideoPlayerAtZero();
                         ReportLocalPlayerReady();
+                    }
+                    else if (IsCurrentDirectionTrackLoaded() && !IsVideoPlayerPlaying() && !Iwasync_core.isPrepared)
+                    {
+                        MuteVideoPlayerForLoading();
+                        if (!Iwasync_core.paused) Iwasync_core.Pause();
+                        Iwasync_core.Reload();
                     }
                 }
 #endif
@@ -1463,6 +1617,7 @@ namespace AppleteaSystems.StageSyncSystem
             _pendingForceLaunchSessionId = -1;
             _playingObjectIndex = objectIndex;
             _isStageOffsetLocked = true;
+            Debug.Log($"[SSS-Lifecycle] LoadedStandby | Session={sessionId} | Object={objectIndex}");
 
             ApplyForcedPerformerBeaconModeIfNeeded();
             ApplyOffset();
@@ -2715,6 +2870,10 @@ namespace AppleteaSystems.StageSyncSystem
 
                 // 既存トラック停止後に OnVideoPause で _paused = true を保持した状態で PlayTrack を1回のみシリアライズ実行する
                 StopLocalVideoPlayer();
+                if (YamaPlayer_controller.VideoPlayerHandle != null)
+                {
+                    YamaPlayer_controller.VideoPlayerHandle.UseFallbackHandle = false;
+                }
                 YamaPlayer_controller.OnVideoPause();
                 Track track = Track.New(
                     YamaPlayer_controller.VideoPlayerType,
@@ -2749,6 +2908,22 @@ namespace AppleteaSystems.StageSyncSystem
         {
 #if SSS_YAMAPLAYER
             if (IsUsingYamaPlayer()) return YamaPlayer_controller.IsPlaying;
+#endif
+#if SSS_IWASYNC
+            if (IsUsingIwaSync()) return Iwasync_core.isPlaying;
+#endif
+            return false;
+        }
+
+        private bool IsVideoPlayerLoadedForStandby()
+        {
+#if SSS_YAMAPLAYER
+            if (IsUsingYamaPlayer())
+            {
+                return !YamaPlayer_controller.Stopped &&
+                       !YamaPlayer_controller.IsLoading &&
+                       (YamaPlayer_controller.IsPlaying || YamaPlayer_controller.Paused);
+            }
 #endif
 #if SSS_IWASYNC
             if (IsUsingIwaSync()) return Iwasync_core.isPlaying;
@@ -2933,7 +3108,7 @@ namespace AppleteaSystems.StageSyncSystem
             if (preTarget <= 0.001f) return;
 
 #if SSS_YAMAPLAYER
-            if (IsUsingYamaPlayer() && YamaPlayer_controller.VideoPlayerHandle != null && !YamaPlayer_controller.IsLive && YamaPlayer_controller.IsPlaying)
+            if (IsUsingYamaPlayer() && YamaPlayer_controller.VideoPlayerHandle != null && !YamaPlayer_controller.IsLive && IsVideoPlayerLoadedForStandby())
             {
                 YamaPlayer_controller.VideoPlayerHandle.VideoTime = ClampStageVideoTime(preTarget);
             }
