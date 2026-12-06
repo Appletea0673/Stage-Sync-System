@@ -82,7 +82,7 @@ namespace AppleteaSystems.StageSyncSystem
 
         [SerializeField]
         [Tooltip("Maximum seconds to wait for all players to finish loading the video")]
-        float ReadyTimeout = 15.0f;
+        float ReadyTimeout = 25.0f;
 
         [SerializeField, Range(0f, 100f)]
         [Tooltip("Percentage of players failing to load required to abort stage playback (0-100%)")]
@@ -96,6 +96,9 @@ namespace AppleteaSystems.StageSyncSystem
         bool _isWaitingForReady = false;
 
         [UdonSynced]
+        bool _isLoadedStandby = false;
+
+        [UdonSynced]
         bool _isStagePlaying = false;
 
         [UdonSynced]
@@ -106,6 +109,15 @@ namespace AppleteaSystems.StageSyncSystem
 
         [UdonSynced]
         bool _stageStartedInFallback = false;
+
+        [UdonSynced]
+        int _beaconPlayerId0 = -1;
+
+        [UdonSynced]
+        int _beaconPlayerId1 = -1;
+
+        [UdonSynced]
+        int _beaconPlayerId2 = -1;
 
         // Local Variables
         bool _isPerformer = false;
@@ -125,9 +137,21 @@ namespace AppleteaSystems.StageSyncSystem
         float _loadingStartTime = 0f;
         float _lastVideoPlayUrlTime = -10f;
         int _pendingLoadSessionId = -1;
+        int _nonOwnerYamaFallbackSessionId = -1;
+        int _nonOwnerIwaFallbackSessionId = -1;
         bool _isWaitingForCooldownLoad = false;
         bool _isInternalVideoStop = false;
         bool _pendingForceLaunchWhenOwnerReady = false;
+        int _pendingForceLaunchSessionId = -1;
+        bool _isLoadingPollScheduled = false;
+        float _lastLatencyRecalcTime = -10f;
+        bool _isLatencyRecalcScheduled = false;
+        string _lastAbortReason = "";
+        string _lastVideoErrorSummary = "";
+        int _playbackLatencyRpcCount = 0;
+        int _postStageLatencyRecalcCount = 0;
+        bool _forcedPerformerBeaconActivatedInSession = false;
+        bool _forcedPerformerBeaconRestoredAfterSession = false;
 
         // Ready & Error Tracking (Owner / All)
         DataList _expectedPlayerIds = new DataList();
@@ -149,6 +173,18 @@ namespace AppleteaSystems.StageSyncSystem
         // UI / Force Launch / Fallback Settings
         bool _ignoreThresholdError = false;
         bool _ignorePerformerError = false;
+
+        [Header("Video Error Recovery (UnityVideoPlayer Fallback)")]
+        [SerializeField] bool _enableUnityVideoPlayerFallback = true;
+        [SerializeField] bool _forceUnityVideoPlayer = false;
+        [UdonSynced] bool _useUnityVideoPlayerForSession = false;
+
+        [Header("Runtime URL Override (Synced)")]
+        [UdonSynced] int[] _overrideUrlIndices = new int[0];
+        [UdonSynced] VRCUrl[] _overrideUrlValues = new VRCUrl[0];
+
+        int _avProErrorCountInSession = 0;
+        bool _hasFallenBackInSession = false;
         bool _useFallbackDelay = false;
 
         #region Accessor
@@ -208,10 +244,168 @@ namespace AppleteaSystems.StageSyncSystem
         public float NetworkDelay => _networkDelay;
         public int PlaybackSessionId => _playbackSessionId;
         public bool IsWaitingForReady => _isWaitingForReady;
+        public bool IsLoadedStandby => _isLoadedStandby;
         public bool IsStagePlaying => _isStagePlaying;
-        public bool IsLoadingOrPlaying => _isWaitingForReady || _isStagePlaying;
+        public bool IsLoadingOrPlaying => _isWaitingForReady || _isLoadedStandby || _isStagePlaying;
+        public int BeaconPlayerId0 => _beaconPlayerId0;
+        public int BeaconPlayerId1 => _beaconPlayerId1;
+        public int BeaconPlayerId2 => _beaconPlayerId2;
+        public bool IsLocalForcedPerformerBeacon
+        {
+            get
+            {
+                if (_beaconPlayerId0 < 0 || !Utilities.IsValid(Networking.LocalPlayer)) return false;
+                return Networking.LocalPlayer.playerId == _beaconPlayerId0;
+            }
+        }
+        public int LocalBeaconIndex => GetLocalBeaconIndex();
+        public string LastAbortReason => _lastAbortReason;
+        public string LastVideoErrorSummary => _lastVideoErrorSummary;
+        public int PlaybackLatencyRpcCount => _playbackLatencyRpcCount;
+        public int PostStageLatencyRecalcCount => _postStageLatencyRecalcCount;
+        public bool ForcedPerformerBeaconActivatedInSession => _forcedPerformerBeaconActivatedInSession;
+        public bool ForcedPerformerBeaconRestoredAfterSession => _forcedPerformerBeaconRestoredAfterSession;
+        public bool IsInsidePerformerArea => _isInsidePerformerArea;
+        public bool HasPendingLatencyUpdate => _hasPendingLatencyUpdate;
+        public float ErrorAbortThresholdPercent => ErrorAbortThreshold;
+        public bool IgnoreThresholdErrorActive => _ignoreThresholdError;
+        public bool IgnorePerformerErrorActive => _ignorePerformerError;
+        public bool EnableUnityVideoPlayerFallback
+        {
+            get => _enableUnityVideoPlayerFallback;
+            set => _enableUnityVideoPlayerFallback = value;
+        }
+        public bool ForceUnityVideoPlayer
+        {
+            get => _forceUnityVideoPlayer;
+            set => _forceUnityVideoPlayer = value;
+        }
+        public bool IsUsingUnityVideoPlayerFallback => _useUnityVideoPlayerForSession;
         public float CurrentVideoTime => GetCurrentVideoTime();
         public float CurrentVideoDuration => DebugVideoDuration;
+
+        public void ApplyVideoFallbackSettingsFromUI(bool enableAutoFallback, bool forceUnityPlayer)
+        {
+            _enableUnityVideoPlayerFallback = enableAutoFallback;
+            _forceUnityVideoPlayer = forceUnityPlayer;
+        }
+
+        public VRCUrl GetEffectiveVideoUrl(int objectIndex)
+        {
+            if (_directions == null || objectIndex < 0 || objectIndex >= _directions.Length) return VRCUrl.Empty;
+            if (_overrideUrlIndices != null && _overrideUrlValues != null)
+            {
+                int count = Mathf.Min(_overrideUrlIndices.Length, _overrideUrlValues.Length);
+                for (int i = 0; i < count; i++)
+                {
+                    if (_overrideUrlIndices[i] == objectIndex && !VRCUrl.IsNullOrEmpty(_overrideUrlValues[i]))
+                    {
+                        return _overrideUrlValues[i];
+                    }
+                }
+            }
+            DirectionObject dir = _directions[objectIndex];
+            return dir != null && dir.videoURL != null ? dir.videoURL : VRCUrl.Empty;
+        }
+
+        public bool HasOverrideVideoUrl(int objectIndex)
+        {
+            if (_overrideUrlIndices == null || _overrideUrlValues == null) return false;
+            int count = Mathf.Min(_overrideUrlIndices.Length, _overrideUrlValues.Length);
+            for (int i = 0; i < count; i++)
+            {
+                if (_overrideUrlIndices[i] == objectIndex && !VRCUrl.IsNullOrEmpty(_overrideUrlValues[i]))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public void SetOverrideVideoUrl(int objectIndex, VRCUrl customUrl)
+        {
+            if (_directions == null || objectIndex < 0 || objectIndex >= _directions.Length) return;
+            if (VRCUrl.IsNullOrEmpty(customUrl))
+            {
+                ClearOverrideVideoUrl(objectIndex);
+                return;
+            }
+
+            if (!Networking.IsOwner(gameObject))
+            {
+                Networking.SetOwner(Networking.LocalPlayer, gameObject);
+            }
+
+            int oldLen = (_overrideUrlIndices != null && _overrideUrlValues != null)
+                ? Mathf.Min(_overrideUrlIndices.Length, _overrideUrlValues.Length)
+                : 0;
+
+            for (int i = 0; i < oldLen; i++)
+            {
+                if (_overrideUrlIndices[i] == objectIndex)
+                {
+                    _overrideUrlValues[i] = customUrl;
+                    RequestSerialization();
+                    Debug.Log($"[SSS-Lifecycle] UrlOverrideSet | Object={objectIndex}");
+                    if (_uiController != null) _uiController.RefreshUrlOverrideUI();
+                    return;
+                }
+            }
+
+            int[] newIndices = new int[oldLen + 1];
+            VRCUrl[] newValues = new VRCUrl[oldLen + 1];
+            for (int i = 0; i < oldLen; i++)
+            {
+                newIndices[i] = _overrideUrlIndices[i];
+                newValues[i] = _overrideUrlValues[i];
+            }
+            newIndices[oldLen] = objectIndex;
+            newValues[oldLen] = customUrl;
+            _overrideUrlIndices = newIndices;
+            _overrideUrlValues = newValues;
+
+            RequestSerialization();
+            Debug.Log($"[SSS-Lifecycle] UrlOverrideSet | Object={objectIndex}");
+            if (_uiController != null) _uiController.RefreshUrlOverrideUI();
+        }
+
+        public void ClearOverrideVideoUrl(int objectIndex)
+        {
+            if (_overrideUrlIndices == null || _overrideUrlValues == null) return;
+            int oldLen = Mathf.Min(_overrideUrlIndices.Length, _overrideUrlValues.Length);
+            int removeIdx = -1;
+            for (int i = 0; i < oldLen; i++)
+            {
+                if (_overrideUrlIndices[i] == objectIndex)
+                {
+                    removeIdx = i;
+                    break;
+                }
+            }
+            if (removeIdx < 0) return;
+
+            if (!Networking.IsOwner(gameObject))
+            {
+                Networking.SetOwner(Networking.LocalPlayer, gameObject);
+            }
+
+            int[] newIndices = new int[oldLen - 1];
+            VRCUrl[] newValues = new VRCUrl[oldLen - 1];
+            int dst = 0;
+            for (int i = 0; i < oldLen; i++)
+            {
+                if (i == removeIdx) continue;
+                newIndices[dst] = _overrideUrlIndices[i];
+                newValues[dst] = _overrideUrlValues[i];
+                dst++;
+            }
+            _overrideUrlIndices = newIndices;
+            _overrideUrlValues = newValues;
+
+            RequestSerialization();
+            Debug.Log($"[SSS-Lifecycle] UrlOverrideCleared | Object={objectIndex}");
+            if (_uiController != null) _uiController.RefreshUrlOverrideUI();
+        }
 
         public void ApplyForceLaunchSettingsFromUI(bool ignoreThreshold, bool ignorePerformer)
         {
@@ -289,8 +483,9 @@ namespace AppleteaSystems.StageSyncSystem
             {
                 _isInsidePerformerArea = value;
 
-                // 演出の読み込み中または上演中は、演者がステージ端へ移動してトリガーから一時退出しても上演終了まで演者状態をロックする
-                if (!value && IsLoadingOrPlaying && _isPerformer)
+                // 演出の読み込み中・待機中または上演中は、演者がステージ端へ移動してトリガーから一時退出したり、
+                // Slot 0強制演者ビーコンに指定されている場合でも、上演終了まで演者状態をロックする
+                if (!value && IsLoadingOrPlaying && (_isPerformer || IsLocalForcedPerformerBeacon))
                 {
                     return;
                 }
@@ -309,7 +504,6 @@ namespace AppleteaSystems.StageSyncSystem
                     SeekLocalVideoToCurrentStageTime();
                     SyncActiveDirection(true);
                     SyncTimelineToTargetStageTime();
-                    SendCustomEventDelayedSeconds(nameof(DelayedTimelineForceSync), 0.35f);
                 }
             }
         }
@@ -500,6 +694,7 @@ namespace AppleteaSystems.StageSyncSystem
             if (_uiController != null)
             {
                 _uiController.RefreshDelayStatusUI();
+                _uiController.RefreshBeaconAssignmentUI();
             }
 
             if (Networking.IsOwner(gameObject) && _isWaitingForReady)
@@ -512,12 +707,21 @@ namespace AppleteaSystems.StageSyncSystem
         {
             if (_isWaitingForReady)
             {
+                ApplyForcedPerformerBeaconModeIfNeeded();
+                MuteVideoPlayerForLoading();
+                StopAllDirections();
+                if (_uiController != null) _uiController.SetSettingsLocked(true);
+            }
+            else if (_isLoadedStandby)
+            {
+                ApplyForcedPerformerBeaconModeIfNeeded();
                 MuteVideoPlayerForLoading();
                 StopAllDirections();
                 if (_uiController != null) _uiController.SetSettingsLocked(true);
             }
             else if (_isStagePlaying)
             {
+                ApplyForcedPerformerBeaconModeIfNeeded();
                 if (_uiController != null) _uiController.SetSettingsLocked(true);
                 RestoreVideoPlayerVolume();
                 // 既に現在のセッションを再生中の既存プレイヤーは、途中参加者入室時のシリアライズで再同期しないように保護
@@ -543,6 +747,9 @@ namespace AppleteaSystems.StageSyncSystem
             if (_uiController != null)
             {
                 _uiController.RefreshDelayStatusUI();
+                _uiController.RefreshPlaybackControlsUI();
+                _uiController.RefreshBeaconAssignmentUI();
+                _uiController.RefreshUrlOverrideUI();
             }
 
             if (_performerUIController != null)
@@ -551,65 +758,34 @@ namespace AppleteaSystems.StageSyncSystem
             }
         }
 
-        void Update()
+        // 上映時処理0: Update() は一切持たず、ロード待機中(_isWaitingForReady)のみ 0.25s 間隔の自己停止型ポーリングを行う
+        public void PollLoadingReadyState()
         {
-            if (_directions == null || _directions.Length == 0) return;
+            _isLoadingPollScheduled = false;
+            if (!_isWaitingForReady) return;
 
-            if (_isWaitingForReady)
+            if (!_isWaitingForCooldownLoad && IsVideoPlayerLoadedForStandby() && IsCurrentDirectionTrackLoaded())
             {
-                if (_isWaitingForCooldownLoad)
+                MuteVideoPlayerForLoading();
+                if (!IsVideoPlayerPaused())
                 {
-                    return;
+                    PauseLocalVideoPlayerAtZero();
                 }
-
-                if (IsVideoPlayerPlaying() && IsCurrentDirectionTrackLoaded())
+                if (_localReadySessionId != _playbackSessionId)
                 {
-                    MuteVideoPlayerForLoading();
-                    if (!IsVideoPlayerPaused())
-                    {
-                        PauseLocalVideoPlayerAtZero();
-                    }
-                    if (_localReadySessionId != _playbackSessionId)
-                    {
-                        ReportLocalPlayerReady();
-                    }
+                    ReportLocalPlayerReady();
                 }
-
-                if (Networking.IsOwner(gameObject) && Time.time - _loadingStartTime >= ReadyTimeout)
-                {
-                    EvaluatePlayersLoadState(true);
-                }
-                return;
             }
 
-            if (_isStagePlaying && IsVideoPlayerPlaying())
+            if (Networking.IsOwner(gameObject) && Time.time - _loadingStartTime >= ReadyTimeout)
             {
-                if (_playingObjectIndex < 0 || _playingObjectIndex >= _directions.Length) return;
-                DirectionObject currentDir = _directions[_playingObjectIndex];
-                if (currentDir == null) return;
+                EvaluatePlayersLoadState(true);
+            }
 
-                if (!ShouldPlayDirection(currentDir))
-                {
-                    if (currentDir.gameObject.activeSelf || _activeDirectionIndex != -1)
-                    {
-                        SyncActiveDirection(false);
-                    }
-                    return;
-                }
-
-                if (_activeDirectionIndex != _playingObjectIndex || !currentDir.gameObject.activeSelf)
-                {
-                    SyncActiveDirection(true);
-                }
-                else if (!IsVideoPlayerPaused())
-                {
-                    float refTime = _stageStartServerTime != 0 ? GetTargetStageVideoTime() : GetCurrentVideoTime();
-                    float timelineTime = (float)currentDir.playableDirector.time;
-                    if (Mathf.Abs(timelineTime - refTime) >= SyncAccuracy)
-                    {
-                        currentDir.playableDirector.time = refTime;
-                    }
-                }
+            if (_isWaitingForReady && !_isLoadingPollScheduled)
+            {
+                _isLoadingPollScheduled = true;
+                SendCustomEventDelayedSeconds(nameof(PollLoadingReadyState), 0.25f);
             }
         }
 
@@ -639,7 +815,12 @@ namespace AppleteaSystems.StageSyncSystem
             }
 
             _playbackSessionId++;
+            _useUnityVideoPlayerForSession = _forceUnityVideoPlayer;
             InitializeLoadingSessionLocal(_playbackSessionId, objectIndex);
+            if (_forceUnityVideoPlayer)
+            {
+                _hasFallenBackInSession = true;
+            }
 
             RecordExpectedPlayers();
             if (_uiController != null)
@@ -662,9 +843,17 @@ namespace AppleteaSystems.StageSyncSystem
             RequestVideoLoadForSession(_playbackSessionId, objectIndex, true);
         }
 
+        public void OnIwaSyncUrlChanged()
+        {
+            if (_isWaitingForReady || _isLoadedStandby)
+            {
+                MuteVideoPlayerForLoading();
+            }
+        }
+
         public override void OnVideoReady()
         {
-            if (_isWaitingForReady)
+            if (_isWaitingForReady || _isLoadedStandby)
             {
                 if (_isWaitingForCooldownLoad || !IsCurrentDirectionTrackLoaded()) return;
 #if SSS_IWASYNC
@@ -676,15 +865,26 @@ namespace AppleteaSystems.StageSyncSystem
                     return;
                 }
 #endif
+#if SSS_YAMAPLAYER
+                if (IsUsingYamaPlayer())
+                {
+                    // YamaPlayerではOnVideoReady時点でPauseするとOnVideoStart発火が抑制される恐れがあり、
+                    // Controller.OnVideoStart側で_pausedに従って確実にPauseしてから通知されるためOnVideoStartまで待機する。
+                    return;
+                }
+#endif
                 MuteVideoPlayerForLoading();
                 PauseLocalVideoPlayerAtZero();
-                ReportLocalPlayerReady();
+                if (_isWaitingForReady)
+                {
+                    ReportLocalPlayerReady();
+                }
             }
         }
 
         public override void OnVideoStart()
         {
-            if (_isWaitingForReady)
+            if (_isWaitingForReady || _isLoadedStandby)
             {
                 if (_isWaitingForCooldownLoad || !IsCurrentDirectionTrackLoaded())
                 {
@@ -694,7 +894,14 @@ namespace AppleteaSystems.StageSyncSystem
                 }
                 MuteVideoPlayerForLoading();
                 PauseLocalVideoPlayerAtZero();
-                ReportLocalPlayerReady();
+                if (_isWaitingForReady)
+                {
+                    ReportLocalPlayerReady();
+                }
+                else
+                {
+                    PreSeekPausedPlayerForStageStart();
+                }
                 return;
             }
 
@@ -715,13 +922,12 @@ namespace AppleteaSystems.StageSyncSystem
                 SeekLocalVideoToCurrentStageTime();
                 SyncActiveDirection(true);
                 SyncTimelineToTargetStageTime();
-                SendCustomEventDelayedSeconds(nameof(DelayedForceSync), 1.0f);
             }
         }
 
         public override void OnVideoPlay()
         {
-            if (_isWaitingForReady)
+            if (_isWaitingForReady || _isLoadedStandby)
             {
                 PauseLocalVideoPlayerAtZero();
                 return;
@@ -735,7 +941,6 @@ namespace AppleteaSystems.StageSyncSystem
                     currentDir.playableDirector.time = _stageStartServerTime != 0 ? GetTargetStageVideoTime() : GetCurrentVideoTime();
                     currentDir.playableDirector.Play();
                 }
-                SendCustomEventDelayedSeconds(nameof(DelayedForceSync), 1.0f);
             }
         }
 
@@ -791,6 +996,7 @@ namespace AppleteaSystems.StageSyncSystem
         {
             int completedObjectIndex = _playingObjectIndex;
             _isWaitingForReady = false;
+            _isLoadedStandby = false;
             _isStagePlaying = false;
             RestoreVideoPlayerVolume();
             StopAllDirections();
@@ -799,6 +1005,11 @@ namespace AppleteaSystems.StageSyncSystem
             if (_performerUIController != null)
             {
                 _performerUIController.OnStagePlaybackCompleted(completedObjectIndex);
+            }
+
+            if (_uiController != null)
+            {
+                _uiController.RefreshPlaybackControlsUI();
             }
 
             if (Networking.IsOwner(gameObject))
@@ -817,16 +1028,69 @@ namespace AppleteaSystems.StageSyncSystem
                     currentDir.playableDirector.time = _stageStartServerTime != 0 ? GetTargetStageVideoTime() : GetCurrentVideoTime();
                     currentDir.playableDirector.Play();
                 }
-                SendCustomEventDelayedSeconds(nameof(DelayedForceSync), 1.0f);
             }
         }
 
         public override void OnVideoError(VideoError videoError)
         {
+            _lastVideoErrorSummary = videoError.ToString();
+            Debug.Log($"[SSS-Lifecycle] OnVideoError: {videoError} | Session={_playbackSessionId} | Waiting={_isWaitingForReady}");
+
             // 読み込みエラー発生時は失敗ステータスと演者フラグを通知する
             if (_isWaitingForReady)
             {
                 if (_isWaitingForCooldownLoad || !IsCurrentDirectionTrackLoaded()) return;
+
+#if SSS_IWASYNC
+                // iwaSync3 が自動リトライを残しており、ReadyTimeout 内に完了する余裕がある場合は即座にエラー報告しない
+                if (IsUsingIwaSync() && Iwasync_core.errorRetry > 0 &&
+                    videoError != VideoError.AccessDenied && videoError != VideoError.InvalidURL &&
+                    (Time.time - _loadingStartTime + 6.5f < ReadyTimeout))
+                {
+                    return;
+                }
+#endif
+#if SSS_YAMAPLAYER
+                // YamaPlayer が内部リトライを行う余裕がある場合は即座にエラー報告しない (AccessDenied/InvalidURL/RateLimited以外)
+                if (IsUsingYamaPlayer() &&
+                    videoError != VideoError.AccessDenied &&
+                    videoError != VideoError.InvalidURL &&
+                    videoError != VideoError.RateLimited &&
+                    (Time.time - _loadingStartTime + 6.0f < ReadyTimeout))
+                {
+                    return;
+                }
+#endif
+
+                if (_enableUnityVideoPlayerFallback && !_useUnityVideoPlayerForSession && !_hasFallenBackInSession &&
+                    (videoError == VideoError.PlayerError || videoError == VideoError.Unknown))
+                {
+                    _avProErrorCountInSession++;
+                    if (_avProErrorCountInSession >= 2)
+                    {
+                        if (Networking.IsOwner(gameObject))
+                        {
+                            ExecuteUnityVideoPlayerFallbackAsOwner();
+                            return;
+                        }
+                        if (_isPerformer)
+                        {
+                            SendCustomNetworkEvent(NetworkEventTarget.Owner, nameof(NetRequestUnityVideoPlayerFallback), _playbackSessionId);
+                            return;
+                        }
+#if SSS_YAMAPLAYER
+                        if (IsUsingYamaPlayer() && YamaPlayer_controller.VideoPlayerHandle != null &&
+                            Utilities.IsValid(YamaPlayer_controller.VideoPlayerHandle.FallbackHandle) &&
+                            !YamaPlayer_controller.VideoPlayerHandle.UseFallbackHandle)
+                        {
+                            YamaPlayer_controller.VideoPlayerHandle.UseFallbackHandle = true;
+                            _hasFallenBackInSession = true;
+                            YamaPlayer_controller.Reload();
+                            return;
+                        }
+#endif
+                    }
+                }
 
                 // VRChatの5秒URLレートリミット(RateLimited)発生時は、YamaPlayer内部の重複ErrorRetryを解除して
                 // SSSCore側のクールダウン管理下で5.25秒後に確実に単一リトライを実行する
@@ -942,6 +1206,7 @@ namespace AppleteaSystems.StageSyncSystem
             _playbackSessionId = sessionId;
             _playingObjectIndex = objectIndex;
             _isWaitingForReady = true;
+            _isLoadedStandby = false;
             _isStagePlaying = false;
             _stageStartServerTime = 0;
             _stageStartedInFallback = false;
@@ -951,19 +1216,92 @@ namespace AppleteaSystems.StageSyncSystem
             _isStageOffsetLocked = false;
             _hasPendingLatencyUpdate = false;
             _pendingForceLaunchWhenOwnerReady = false;
+            _pendingForceLaunchSessionId = -1;
+            _nonOwnerYamaFallbackSessionId = -1;
+            _nonOwnerIwaFallbackSessionId = -1;
             _loadingStartTime = Time.time;
+            _lastAbortReason = "";
+            _lastVideoErrorSummary = "";
+            _playbackLatencyRpcCount = 0;
+            _forcedPerformerBeaconActivatedInSession = false;
+            _forcedPerformerBeaconRestoredAfterSession = false;
+            _avProErrorCountInSession = 0;
+            _hasFallenBackInSession = false;
+
+            Debug.Log($"[SSS-Lifecycle] BeginLoading | Session={sessionId} | Object={objectIndex}");
+
+            ApplyForcedPerformerBeaconModeIfNeeded();
 
             if (_uiController != null)
             {
                 _uiController.SetSettingsLocked(true);
+                _uiController.RefreshPlaybackControlsUI();
             }
 
             MuteVideoPlayerForLoading();
             StopAllDirections();
+
+            if (!_isLoadingPollScheduled)
+            {
+                _isLoadingPollScheduled = true;
+                SendCustomEventDelayedSeconds(nameof(PollLoadingReadyState), 0.25f);
+            }
         }
 
         private void RequestVideoLoadForSession(int sessionId, int objectIndex, bool isOwnerLoad)
         {
+#if SSS_YAMAPLAYER
+            if (!isOwnerLoad && IsUsingYamaPlayer())
+            {
+                bool alreadyLoadingOrPlaying = IsCurrentDirectionTrackLoaded() &&
+                    (YamaPlayer_controller.IsLoading || YamaPlayer_controller.IsPlaying || (Time.time - YamaPlayer_controller.LastLoaded <= 3.0f));
+                if (alreadyLoadingOrPlaying)
+                {
+                    YamaPlayer_controller.OnVideoPause();
+                    MuteVideoPlayerForLoading();
+                    if (IsVideoPlayerPlaying())
+                    {
+                        PauseLocalVideoPlayerAtZero();
+                        ReportLocalPlayerReady();
+                    }
+                    return;
+                }
+
+                if (!IsCurrentDirectionTrackLoaded())
+                {
+                    StopLocalVideoPlayer();
+                }
+                _nonOwnerYamaFallbackSessionId = sessionId;
+                SendCustomEventDelayedSeconds(nameof(EnsureNonOwnerYamaLoad), 0.45f);
+                return;
+            }
+#endif
+#if SSS_IWASYNC
+            if (!isOwnerLoad && IsUsingIwaSync())
+            {
+                if (IsCurrentDirectionTrackLoaded() && Iwasync_core.isPlaying)
+                {
+                    MuteVideoPlayerForLoading();
+                    PauseLocalVideoPlayerAtZero();
+                    ReportLocalPlayerReady();
+                    return;
+                }
+                if (IsCurrentDirectionTrackLoaded() && Iwasync_core.isPrepared)
+                {
+                    MuteVideoPlayerForLoading();
+                    if (!Iwasync_core.paused) Iwasync_core.Pause();
+                    return;
+                }
+
+                if (!IsCurrentDirectionTrackLoaded())
+                {
+                    StopLocalVideoPlayer();
+                }
+                _nonOwnerIwaFallbackSessionId = sessionId;
+                SendCustomEventDelayedSeconds(nameof(EnsureNonOwnerIwaSyncLoad), 0.45f);
+                return;
+            }
+#endif
             // 既存の再生や先行クリックのYamaPlayer内部状態・_retryTargetUrlを即座にクリーン停止する
             StopLocalVideoPlayer();
 
@@ -988,6 +1326,83 @@ namespace AppleteaSystems.StageSyncSystem
                     SendCustomEventDelayedSeconds(nameof(CheckReadyTimeout), waitSeconds + ReadyTimeout);
                 }
             }
+        }
+
+        public void EnsureNonOwnerYamaLoad()
+        {
+            if (!_isWaitingForReady || Networking.IsOwner(gameObject) || _nonOwnerYamaFallbackSessionId != _playbackSessionId) return;
+#if SSS_YAMAPLAYER
+            if (IsUsingYamaPlayer())
+            {
+                bool alreadyLoadingOrPlaying = IsCurrentDirectionTrackLoaded() &&
+                    (YamaPlayer_controller.IsLoading || IsVideoPlayerLoadedForStandby() || (Time.time - YamaPlayer_controller.LastLoaded <= 3.0f));
+                if (alreadyLoadingOrPlaying)
+                {
+                    YamaPlayer_controller.OnVideoPause();
+                    MuteVideoPlayerForLoading();
+                    if (IsVideoPlayerLoadedForStandby())
+                    {
+                        PauseLocalVideoPlayerAtZero();
+                        ReportLocalPlayerReady();
+                    }
+                    return;
+                }
+
+                float elapsed = Time.time - _lastVideoPlayUrlTime;
+                if (elapsed >= _VRC_VIDEO_LOAD_COOLDOWN)
+                {
+                    _isWaitingForCooldownLoad = false;
+                    _pendingLoadSessionId = -1;
+                    ExecuteVideoLoadNow(_playbackSessionId, _playingObjectIndex, false);
+                }
+                else
+                {
+                    _isWaitingForCooldownLoad = true;
+                    _pendingLoadSessionId = _playbackSessionId;
+                    float waitSeconds = (_VRC_VIDEO_LOAD_COOLDOWN - elapsed) + 0.05f;
+                    SendCustomEventDelayedSeconds(nameof(ProcessPendingVideoLoad), waitSeconds);
+                }
+            }
+#endif
+        }
+
+        public void EnsureNonOwnerIwaSyncLoad()
+        {
+            if (!_isWaitingForReady || Networking.IsOwner(gameObject) || _nonOwnerIwaFallbackSessionId != _playbackSessionId) return;
+#if SSS_IWASYNC
+            if (IsUsingIwaSync())
+            {
+                if (IsCurrentDirectionTrackLoaded() && Iwasync_core.isPlaying)
+                {
+                    MuteVideoPlayerForLoading();
+                    PauseLocalVideoPlayerAtZero();
+                    ReportLocalPlayerReady();
+                    return;
+                }
+                if (IsCurrentDirectionTrackLoaded() && Iwasync_core.isPrepared)
+                {
+                    MuteVideoPlayerForLoading();
+                    return;
+                }
+                if (IsCurrentDirectionTrackLoaded())
+                {
+                    float elapsed = Time.time - _lastVideoPlayUrlTime;
+                    if (elapsed >= _VRC_VIDEO_LOAD_COOLDOWN)
+                    {
+                        _isWaitingForCooldownLoad = false;
+                        _pendingLoadSessionId = -1;
+                        ExecuteVideoLoadNow(_playbackSessionId, _playingObjectIndex, false);
+                    }
+                    else
+                    {
+                        _isWaitingForCooldownLoad = true;
+                        _pendingLoadSessionId = _playbackSessionId;
+                        float waitSeconds = (_VRC_VIDEO_LOAD_COOLDOWN - elapsed) + 0.05f;
+                        SendCustomEventDelayedSeconds(nameof(ProcessPendingVideoLoad), waitSeconds);
+                    }
+                }
+            }
+#endif
         }
 
         public void ProcessPendingVideoLoad()
@@ -1031,22 +1446,31 @@ namespace AppleteaSystems.StageSyncSystem
 #if SSS_YAMAPLAYER
                 if (IsUsingYamaPlayer())
                 {
-                    bool recentlyLoadedSameTrack = IsCurrentDirectionTrackLoaded() && (Time.time - YamaPlayer_controller.LastLoaded <= 1.5f);
-                    if (!recentlyLoadedSameTrack)
+                    bool alreadyLoadingOrPlaying = IsCurrentDirectionTrackLoaded() &&
+                        (YamaPlayer_controller.IsLoading || IsVideoPlayerLoadedForStandby() || (Time.time - YamaPlayer_controller.LastLoaded <= 2.0f));
+                    if (!alreadyLoadingOrPlaying)
                     {
                         YamaPlayer_controller.OnVideoPause();
+                        Yamadev.YamaStream.VideoPlayerType targetPlayerType = _useUnityVideoPlayerForSession
+                            ? Yamadev.YamaStream.VideoPlayerType.UnityVideoPlayer
+                            : Yamadev.YamaStream.VideoPlayerType.AVProVideoPlayer;
+                        VRCUrl targetUrl = GetEffectiveVideoUrl(objectIndex);
                         Track track = Track.New(
-                            YamaPlayer_controller.VideoPlayerType,
+                            targetPlayerType,
                             dir.directionName,
-                            dir.videoURL
+                            targetUrl
                         );
                         YamaPlayer_controller.PlayTrack(track);
                     }
-                    else if (IsVideoPlayerPlaying())
+                    else if (IsVideoPlayerLoadedForStandby())
                     {
                         MuteVideoPlayerForLoading();
                         PauseLocalVideoPlayerAtZero();
                         ReportLocalPlayerReady();
+                    }
+                    else
+                    {
+                        YamaPlayer_controller.OnVideoPause();
                     }
                 }
 #endif
@@ -1058,6 +1482,12 @@ namespace AppleteaSystems.StageSyncSystem
                         MuteVideoPlayerForLoading();
                         PauseLocalVideoPlayerAtZero();
                         ReportLocalPlayerReady();
+                    }
+                    else if (IsCurrentDirectionTrackLoaded() && !IsVideoPlayerPlaying() && !Iwasync_core.isPrepared)
+                    {
+                        MuteVideoPlayerForLoading();
+                        if (!Iwasync_core.paused) Iwasync_core.Pause();
+                        Iwasync_core.Reload();
                     }
                 }
 #endif
@@ -1146,8 +1576,8 @@ namespace AppleteaSystems.StageSyncSystem
             UpdatePerformerIdList(playerId, isPerformer);
 
             // 動画ロード完了通知のサーバー時刻をピギーバック活用し、yt-dlp負荷が収まった状態での高精度な片道遅延サンプルを取得する
-            // ただし受信側自身がまだ動画ロード中（AVPro初期化等によるメインスレッドスパイク中）の場合は異常値混入を防ぐため記録しない
-            if (Utilities.IsValid(Networking.LocalPlayer))
+            // ただし上演中や、受信側自身がまだ動画ロード中（AVPro初期化等によるメインスレッドスパイク中）の場合は記録・中継しない
+            if (!_isStagePlaying && Utilities.IsValid(Networking.LocalPlayer))
             {
                 int localId = Networking.LocalPlayer.playerId;
                 bool localIsReadyForSession = !_isWaitingForReady || (_localReadySessionId == sessionId);
@@ -1291,9 +1721,30 @@ namespace AppleteaSystems.StageSyncSystem
                 _performerUIController.OnLoadProgressUpdated(readyCount, totalExpected);
             }
 
+            // 全員の応答が揃ったか、タイムアウトに達した時点でのみ中止/開始判定を確定する
+            // （ロード進行中に1人の一時エラーが返った瞬間に即AbortしてForcePlayやリトライを潰すのを防止）
+            bool allResponded = (readyCount + failedCount >= totalExpected);
+            if (!isTimeout && !allResponded)
+            {
+                if (_pendingForceLaunchWhenOwnerReady && _pendingForceLaunchSessionId == _playbackSessionId &&
+                    (_localReadySessionId == _playbackSessionId || IsVideoPlayerPlaying() || _localErrorSessionId == _playbackSessionId))
+                {
+                    _pendingForceLaunchWhenOwnerReady = false;
+                    _pendingForceLaunchSessionId = -1;
+                    TriggerStagePlaybackLaunch();
+                }
+                return;
+            }
+
             // 1. 演者が1人でも読み込み失敗（またはタイムアウト未完了）している場合は割合に関係なく再生中止（Force Launchで無効化されていない場合）
             if (performerFailed && !_ignorePerformerError)
             {
+                if (_enableUnityVideoPlayerFallback && !_useUnityVideoPlayerForSession && !_hasFallenBackInSession)
+                {
+                    ExecuteUnityVideoPlayerFallbackAsOwner();
+                    return;
+                }
+                _lastAbortReason = isTimeout ? "PerformerTimeout" : "PerformerError";
                 if (_uiController != null) _uiController.ConsumeForceLaunchIfOnce();
                 AbortSynchronizedStagePlayback();
                 return;
@@ -1306,25 +1757,139 @@ namespace AppleteaSystems.StageSyncSystem
                 float thresholdRatio = Mathf.Clamp01(ErrorAbortThreshold / 100f);
                 if (failureRate >= thresholdRatio)
                 {
+                    if (_enableUnityVideoPlayerFallback && !_useUnityVideoPlayerForSession && !_hasFallenBackInSession)
+                    {
+                        ExecuteUnityVideoPlayerFallbackAsOwner();
+                        return;
+                    }
+                    _lastAbortReason = isTimeout ? "ThresholdTimeout" : "ThresholdExceeded";
                     if (_uiController != null) _uiController.ConsumeForceLaunchIfOnce();
                     AbortSynchronizedStagePlayback();
                     return;
                 }
             }
 
-            // 3. 全員の応答が揃った場合、またはタイムアウト時点で中止条件に該当しなかった場合は再生開始
-            // また、Owner自身がyt-dlp解決中にForce Playが押されていた場合はOwnerの準備完了時点で即座に0.000sから開始
-            if (isTimeout || (readyCount + failedCount >= totalExpected) || (_pendingForceLaunchWhenOwnerReady && _localReadySessionId == _playbackSessionId))
+            // 3. Force Play予約中であれば即座に上演開始、通常時はLoadedStandby(再生待機)へ遷移する
+            if (_pendingForceLaunchWhenOwnerReady && _pendingForceLaunchSessionId == _playbackSessionId)
             {
                 _pendingForceLaunchWhenOwnerReady = false;
+                _pendingForceLaunchSessionId = -1;
                 TriggerStagePlaybackLaunch();
+            }
+            else
+            {
+                EnterLoadedStandby();
+            }
+        }
+
+        [NetworkCallable(100)]
+        public void NetRequestUnityVideoPlayerFallback(int sessionId)
+        {
+            if (!Networking.IsOwner(gameObject) || !_isWaitingForReady || sessionId != _playbackSessionId) return;
+            ExecuteUnityVideoPlayerFallbackAsOwner();
+        }
+
+        private void ExecuteUnityVideoPlayerFallbackAsOwner()
+        {
+            if (!Networking.IsOwner(gameObject) || !_isWaitingForReady || _hasFallenBackInSession) return;
+
+            _hasFallenBackInSession = true;
+            _useUnityVideoPlayerForSession = true;
+            _readyPlayerIds.Clear();
+            _failedPlayerIds.Clear();
+            _localReadySessionId = -1;
+            _localErrorSessionId = -1;
+            _avProErrorCountInSession = 0;
+
+            Debug.Log($"[SSS-Lifecycle] UnityVideoPlayerFallback | Session={_playbackSessionId} | Object={_playingObjectIndex}");
+            RequestSerialization();
+
+            SendCustomNetworkEvent(
+                NetworkEventTarget.All,
+                nameof(NetFallbackToUnityVideoPlayer),
+                _playbackSessionId,
+                _playingObjectIndex
+            );
+        }
+
+        [NetworkCallable(100)]
+        public void NetFallbackToUnityVideoPlayer(int sessionId, int objectIndex)
+        {
+            if (!_isWaitingForReady || sessionId != _playbackSessionId) return;
+
+            _hasFallenBackInSession = true;
+            _useUnityVideoPlayerForSession = true;
+            _localReadySessionId = -1;
+            _localErrorSessionId = -1;
+            _avProErrorCountInSession = 0;
+            _loadingStartTime = Time.time;
+
+            RequestVideoLoadForSession(sessionId, objectIndex, Networking.IsOwner(gameObject));
+
+            if (_uiController != null)
+            {
+                _uiController.RefreshPlaybackControlsUI();
+                _uiController.RefreshDelayStatusUI();
+            }
+        }
+
+        private void EnterLoadedStandby()
+        {
+            if (!Networking.IsOwner(gameObject) || !_isWaitingForReady) return;
+
+            _isWaitingForReady = false;
+            _isLoadedStandby = true;
+            _isStagePlaying = false;
+            _pendingForceLaunchWhenOwnerReady = false;
+            _pendingForceLaunchSessionId = -1;
+            RequestSerialization();
+
+            SendCustomNetworkEvent(
+                NetworkEventTarget.All,
+                nameof(NetEnterLoadedStandby),
+                _playbackSessionId,
+                _playingObjectIndex
+            );
+        }
+
+        [NetworkCallable(100)]
+        public void NetEnterLoadedStandby(int sessionId, int objectIndex)
+        {
+            if (sessionId != _playbackSessionId) return;
+
+            _isWaitingForReady = false;
+            _isLoadedStandby = true;
+            _isStagePlaying = false;
+            _isWaitingForCooldownLoad = false;
+            _pendingLoadSessionId = -1;
+            _pendingForceLaunchWhenOwnerReady = false;
+            _pendingForceLaunchSessionId = -1;
+            _playingObjectIndex = objectIndex;
+            _isStageOffsetLocked = true;
+            Debug.Log($"[SSS-Lifecycle] LoadedStandby | Session={sessionId} | Object={objectIndex}");
+
+            ApplyForcedPerformerBeaconModeIfNeeded();
+            ApplyOffset();
+            PreSeekPausedPlayerForStageStart();
+
+            if (_uiController != null)
+            {
+                _uiController.SetSettingsLocked(true);
+                _uiController.RefreshDelayStatusUI();
+                _uiController.RefreshPlaybackControlsUI();
+            }
+
+            if (_performerUIController != null)
+            {
+                _performerUIController.OnStageLoadedStandby(objectIndex, sessionId);
             }
         }
 
         private void TriggerStagePlaybackLaunch()
         {
-            if (!Networking.IsOwner(gameObject) || !_isWaitingForReady) return;
+            if (!Networking.IsOwner(gameObject) || (!_isWaitingForReady && !_isLoadedStandby)) return;
             _pendingForceLaunchWhenOwnerReady = false;
+            _pendingForceLaunchSessionId = -1;
             if (_uiController != null) _uiController.ConsumeForceLaunchIfOnce();
             BeginSynchronizedStagePlayback();
         }
@@ -1340,11 +1905,13 @@ namespace AppleteaSystems.StageSyncSystem
 
         private void BeginSynchronizedStagePlayback()
         {
-            if (!Networking.IsOwner(gameObject) || !_isWaitingForReady) return;
+            if (!Networking.IsOwner(gameObject) || (!_isWaitingForReady && !_isLoadedStandby)) return;
 
             _isWaitingForReady = false;
+            _isLoadedStandby = false;
             _isStagePlaying = true;
             _pendingForceLaunchWhenOwnerReady = false;
+            _pendingForceLaunchSessionId = -1;
             _stageStartServerTime = Networking.GetServerTimeInMilliseconds();
             _stageStartedInFallback = _useFallbackDelay || (VRCPlayerApi.GetPlayerCount() < 2) || (HasActivePerformer() && !_hasMeasuredNetworkDelay);
             RequestSerialization();
@@ -1388,6 +1955,7 @@ namespace AppleteaSystems.StageSyncSystem
             if (_uiController != null)
             {
                 _uiController.RefreshDelayStatusUI();
+                _uiController.RefreshPlaybackControlsUI();
             }
 
             SendCustomNetworkEvent(
@@ -1402,13 +1970,15 @@ namespace AppleteaSystems.StageSyncSystem
 
         private void AbortSynchronizedStagePlayback()
         {
-            if (!Networking.IsOwner(gameObject) || !_isWaitingForReady) return;
+            if (!Networking.IsOwner(gameObject) || (!_isWaitingForReady && !_isLoadedStandby)) return;
 
             _isWaitingForReady = false;
+            _isLoadedStandby = false;
             _isStagePlaying = false;
             _isWaitingForCooldownLoad = false;
             _pendingLoadSessionId = -1;
             _pendingForceLaunchWhenOwnerReady = false;
+            _pendingForceLaunchSessionId = -1;
             _playingObjectIndex = -1;
             _stageStartServerTime = 0;
             _stageStartedInFallback = false;
@@ -1419,6 +1989,7 @@ namespace AppleteaSystems.StageSyncSystem
             if (_uiController != null)
             {
                 _uiController.SetSettingsLocked(false);
+                _uiController.RefreshPlaybackControlsUI();
             }
 
             SendCustomNetworkEvent(
@@ -1428,12 +1999,39 @@ namespace AppleteaSystems.StageSyncSystem
             );
         }
 
+        public void RequestPlayOrForceLaunch()
+        {
+            if (_isLoadedStandby)
+            {
+                SendCustomNetworkEvent(NetworkEventTarget.Owner, nameof(NetRequestPlayLoaded), _playbackSessionId);
+            }
+            else if (_isWaitingForReady)
+            {
+                SendCustomNetworkEvent(NetworkEventTarget.Owner, nameof(NetRequestForceLaunchNow), _playbackSessionId);
+            }
+        }
+
+        public void RequestStopFromUI()
+        {
+            if (!IsLoadingOrPlaying) return;
+            SendCustomNetworkEvent(NetworkEventTarget.Owner, nameof(NetRequestStopFromPerformer), _playbackSessionId);
+        }
+
+        [NetworkCallable(100)]
+        public void NetRequestPlayLoaded(int sessionId)
+        {
+            if (!Networking.IsOwner(gameObject)) return;
+            if (!_isLoadedStandby || _playbackSessionId != sessionId) return;
+
+            TriggerStagePlaybackLaunch();
+        }
+
         [NetworkCallable(100)]
         public void NetRequestStartFromPerformer(int objectIndex, bool ignoreThreshold, bool ignorePerformerError)
         {
             if (!Networking.IsOwner(gameObject)) return;
             // 既にロード待機中または上演中の場合は二重発火を防止
-            if (_isWaitingForReady || _isStagePlaying) return;
+            if (IsLoadingOrPlaying) return;
             if (_directions == null || objectIndex < 0 || objectIndex >= _directions.Length) return;
             if (_directions[objectIndex] == null) return;
 
@@ -1452,21 +2050,39 @@ namespace AppleteaSystems.StageSyncSystem
         public void NetRequestForceLaunchNow(int sessionId)
         {
             if (!Networking.IsOwner(gameObject)) return;
-            // セッションID不一致、またはロード待機中でない場合は無視
-            if (!_isWaitingForReady || _playbackSessionId != sessionId) return;
+            if (_playbackSessionId != sessionId) return;
+
+            if (_isLoadedStandby)
+            {
+                TriggerStagePlaybackLaunch();
+                return;
+            }
+
+            if (!_isWaitingForReady) return;
 
             _ignoreThresholdError = true;
             _ignorePerformerError = true;
 
-            // Owner自身がまだ新動画のURL解決(yt-dlp)またはクールダウン待機中の場合は、
-            // 旧ストリームの誤再生や5秒途中開始を防ぐため、Ownerの動画準備完了(OnVideoStart)と同時に0.000sから即時発火させる
-            if (_isWaitingForCooldownLoad || (_localReadySessionId != sessionId && !IsVideoPlayerPlaying()))
+            // Ownerが既に準備完了/再生中/エラー確定済みなら即座に上演開始
+            if (_localReadySessionId == sessionId || IsVideoPlayerPlaying() || _localErrorSessionId == sessionId)
             {
-                _pendingForceLaunchWhenOwnerReady = true;
+                TriggerStagePlaybackLaunch();
                 return;
             }
 
-            // エラー判定をバイパスして直ちに上演開始を発火
+            // Owner自身がまだクールダウンまたはyt-dlp解決中の場合は予約し、3.5秒の安全フォールバックを設けて永久無反応を防ぐ
+            _pendingForceLaunchWhenOwnerReady = true;
+            _pendingForceLaunchSessionId = sessionId;
+            SendCustomEventDelayedSeconds(nameof(ExecutePendingForceLaunchTimeout), 3.5f);
+        }
+
+        public void ExecutePendingForceLaunchTimeout()
+        {
+            if (!Networking.IsOwner(gameObject) || !_isWaitingForReady) return;
+            if (!_pendingForceLaunchWhenOwnerReady || _pendingForceLaunchSessionId != _playbackSessionId) return;
+
+            _pendingForceLaunchWhenOwnerReady = false;
+            _pendingForceLaunchSessionId = -1;
             TriggerStagePlaybackLaunch();
         }
 
@@ -1475,19 +2091,21 @@ namespace AppleteaSystems.StageSyncSystem
         {
             if (!Networking.IsOwner(gameObject)) return;
             if (_playbackSessionId != sessionId) return;
-            if (!_isWaitingForReady && !_isStagePlaying) return;
+            if (!IsLoadingOrPlaying) return;
 
-            if (_isWaitingForReady)
+            if (_isWaitingForReady || _isLoadedStandby)
             {
                 AbortSynchronizedStagePlayback();
             }
             else
             {
                 _isWaitingForReady = false;
+                _isLoadedStandby = false;
                 _isStagePlaying = false;
                 _isWaitingForCooldownLoad = false;
                 _pendingLoadSessionId = -1;
                 _pendingForceLaunchWhenOwnerReady = false;
+                _pendingForceLaunchSessionId = -1;
                 _playingObjectIndex = -1;
                 _stageStartServerTime = 0;
                 _stageStartedInFallback = false;
@@ -1498,6 +2116,7 @@ namespace AppleteaSystems.StageSyncSystem
                 if (_uiController != null)
                 {
                     _uiController.SetSettingsLocked(false);
+                    _uiController.RefreshPlaybackControlsUI();
                 }
 
                 SendCustomNetworkEvent(
@@ -1514,10 +2133,12 @@ namespace AppleteaSystems.StageSyncSystem
             if (sessionId != _playbackSessionId) return;
 
             _isWaitingForReady = false;
+            _isLoadedStandby = false;
             _isStagePlaying = false;
             _isWaitingForCooldownLoad = false;
             _pendingLoadSessionId = -1;
             _pendingForceLaunchWhenOwnerReady = false;
+            _pendingForceLaunchSessionId = -1;
             _playingObjectIndex = -1;
             _stageStartServerTime = 0;
             _stageStartedInFallback = false;
@@ -1526,6 +2147,11 @@ namespace AppleteaSystems.StageSyncSystem
             RestoreVideoPlayerVolume();
             StopAllDirections();
             OnStagePlaybackEnded();
+
+            if (_uiController != null)
+            {
+                _uiController.RefreshPlaybackControlsUI();
+            }
 
             if (_performerUIController != null)
             {
@@ -1544,13 +2170,17 @@ namespace AppleteaSystems.StageSyncSystem
             _isWaitingForCooldownLoad = false;
             _pendingLoadSessionId = -1;
             _pendingForceLaunchWhenOwnerReady = false;
+            _pendingForceLaunchSessionId = -1;
             _playbackSessionId = sessionId;
             _playingObjectIndex = objectIndex;
             _stageStartServerTime = startServerTime;
             _stageStartedInFallback = startedInFallback;
             _isWaitingForReady = false;
+            _isLoadedStandby = false;
             _isStagePlaying = true;
             _isStageOffsetLocked = true;
+
+            ApplyForcedPerformerBeaconModeIfNeeded();
 
             if (_uiController != null)
             {
@@ -1564,10 +2194,23 @@ namespace AppleteaSystems.StageSyncSystem
             if (IsVideoPlayerPlaying() || _localReadySessionId == sessionId)
             {
                 RestoreVideoPlayerVolume();
+#if SSS_IWASYNC
+                if (IsUsingIwaSync())
+                {
+                    if (Iwasync_core.paused)
+                    {
+                        Iwasync_core.Play();
+                    }
+                }
+                else
+                {
+                    ResumeLocalVideoPlayer();
+                }
+#else
                 ResumeLocalVideoPlayer();
+#endif
                 SeekLocalVideoToCurrentStageTime();
                 SyncActiveDirection(true);
-                SyncTimelineToTargetStageTime();
             }
             else
             {
@@ -1577,30 +2220,13 @@ namespace AppleteaSystems.StageSyncSystem
             if (_uiController != null)
             {
                 _uiController.RefreshDelayStatusUI();
+                _uiController.RefreshPlaybackControlsUI();
             }
 
             if (_performerUIController != null)
             {
                 _performerUIController.OnStagePlaybackStarted(objectIndex, sessionId);
             }
-
-            SendCustomEventDelayedSeconds(nameof(DelayedForceSync), 1.0f);
-        }
-
-        public void DelayedForceSync()
-        {
-            if (!_isStagePlaying || _isWaitingForReady) return;
-            ApplyOffset();
-            SeekLocalVideoToCurrentStageTime();
-            SyncTimelineToTargetStageTime();
-            SendCustomEventDelayedSeconds(nameof(DelayedTimelineForceSync), 0.25f);
-            SendCustomEventDelayedSeconds(nameof(DelayedTimelineForceSync), 0.85f);
-        }
-
-        public void DelayedTimelineForceSync()
-        {
-            if (!_isStagePlaying || _isWaitingForReady) return;
-            SyncTimelineToVideoNow();
         }
 
         #endregion
@@ -1609,6 +2235,7 @@ namespace AppleteaSystems.StageSyncSystem
 
         public void RequestLatencyUpdate()
         {
+            if (_isStagePlaying) return;
             if (!Utilities.IsValid(Networking.LocalPlayer)) return;
             if (!HasActivePerformer() || _useFallbackDelay) return;
             SendCustomNetworkEvent(NetworkEventTarget.All, nameof(NetRequestBeaconPings));
@@ -1618,11 +2245,13 @@ namespace AppleteaSystems.StageSyncSystem
         [NetworkCallable(100)]
         public void NetRequestBeaconPings()
         {
+            if (_isStagePlaying) return;
             TriggerBeaconLatencyPing();
         }
 
         private void TriggerBeaconLatencyPing()
         {
+            if (_isStagePlaying) return;
             if (!Utilities.IsValid(Networking.LocalPlayer)) return;
             if (!HasActivePerformer() || _useFallbackDelay) return;
             int beaconOrder = GetLocalBeaconIndex();
@@ -1635,6 +2264,7 @@ namespace AppleteaSystems.StageSyncSystem
 
         public void SendLatencyPing()
         {
+            if (_isStagePlaying) return;
             if (!Utilities.IsValid(Networking.LocalPlayer)) return;
             SendCustomNetworkEvent(
                 NetworkEventTarget.All,
@@ -1647,6 +2277,11 @@ namespace AppleteaSystems.StageSyncSystem
         [NetworkCallable(100)]
         public void NetReceiveLatencyPing(int senderId, int sendServerTime)
         {
+            if (_isStagePlaying)
+            {
+                _playbackLatencyRpcCount++;
+                return;
+            }
             if (!Utilities.IsValid(Networking.LocalPlayer)) return;
             int localId = Networking.LocalPlayer.playerId;
             if (localId == senderId) return;
@@ -1654,7 +2289,7 @@ namespace AppleteaSystems.StageSyncSystem
             int rawDelayMs = Networking.GetServerTimeInMilliseconds() - sendServerTime;
 
             RecordDirectedPairDelay(senderId, localId, rawDelayMs);
-            UpdateNetworkDelay();
+            RequestThrottledLatencyUpdate();
 
             int beaconOrder = GetLocalBeaconIndex();
             if (beaconOrder >= 0 && beaconOrder < 3)
@@ -1672,17 +2307,96 @@ namespace AppleteaSystems.StageSyncSystem
         [NetworkCallable(100)]
         public void NetReceiveLatencyRecord(int senderId, int receiverId, int delayMs)
         {
+            if (_isStagePlaying)
+            {
+                _playbackLatencyRpcCount++;
+                return;
+            }
             // 受信者本人は NetReceiveLatencyPing / NetNotifyPlayerLoadStatus 内で既に記録済みのため重複履歴投入を防ぐ
             if (Utilities.IsValid(Networking.LocalPlayer) && Networking.LocalPlayer.playerId == receiverId) return;
             RecordDirectedPairDelay(senderId, receiverId, delayMs);
+            RequestThrottledLatencyUpdate();
+        }
+
+        private void RequestThrottledLatencyUpdate()
+        {
+            float elapsed = Time.time - _lastLatencyRecalcTime;
+            if (elapsed >= 0.35f)
+            {
+                UpdateNetworkDelay();
+            }
+            else if (!_isLatencyRecalcScheduled)
+            {
+                _isLatencyRecalcScheduled = true;
+                SendCustomEventDelayedSeconds(nameof(ExecuteThrottledLatencyUpdate), 0.35f - elapsed);
+            }
+        }
+
+        public void ExecuteThrottledLatencyUpdate()
+        {
+            _isLatencyRecalcScheduled = false;
+            if (_isStagePlaying && !_isWaitingForReady && _isStageOffsetLocked)
+            {
+                _hasPendingLatencyUpdate = true;
+                return;
+            }
             UpdateNetworkDelay();
+        }
+
+        public void SetDesignatedBeacons(int slot0, int slot1, int slot2)
+        {
+            // 重複ID除去
+            if (slot1 >= 0 && slot1 == slot0) slot1 = -1;
+            if (slot2 >= 0 && (slot2 == slot0 || slot2 == slot1)) slot2 = -1;
+
+            _beaconPlayerId0 = slot0;
+            _beaconPlayerId1 = slot1;
+            _beaconPlayerId2 = slot2;
+
+            if (Networking.IsOwner(gameObject))
+            {
+                RequestSerialization();
+            }
+
+            if (!_isStagePlaying)
+            {
+                UpdateNetworkDelay();
+                ApplyOffset();
+                if (HasActivePerformer())
+                {
+                    RequestLatencyUpdate();
+                }
+            }
+        }
+
+        private void ApplyForcedPerformerBeaconModeIfNeeded()
+        {
+            if (!IsLocalForcedPerformerBeacon || !IsLoadingOrPlaying) return;
+            if (!Utilities.IsValid(Networking.LocalPlayer)) return;
+
+            _forcedPerformerBeaconActivatedInSession = true;
+            int localId = Networking.LocalPlayer.playerId;
+            if (!_isPerformer)
+            {
+                _isPerformer = true;
+                ApplyOffset();
+                ApplyPerformerObjects();
+                UpdatePerformerIdList(localId, true);
+                if (!_isStagePlaying)
+                {
+                    SyncLocalPerformerState();
+                }
+                if (_performerUIController != null)
+                {
+                    _performerUIController.OnPerformerRoleChanged(true);
+                }
+            }
         }
 
         private int GetLocalBeaconIndex()
         {
             if (!Utilities.IsValid(Networking.LocalPlayer)) return -1;
             int localId = Networking.LocalPlayer.playerId;
-            bool localIsPerformer = _isPerformer || _performerPlayerIds.Contains(localId);
 
             int count = VRCPlayerApi.GetPlayerCount();
             if (count <= 0) return 0;
@@ -1690,31 +2404,90 @@ namespace AppleteaSystems.StageSyncSystem
             VRCPlayerApi[] players = new VRCPlayerApi[count];
             VRCPlayerApi.GetPlayers(players);
 
-            // 演者（Performer）を最優先で Beacon 0 に割り当て、残りの枠を playerId 昇順で選出する
-            int higherPriorityCount = 0;
+            int[] designated = new int[3];
+            designated[0] = IsPlayerActiveInList(players, _beaconPlayerId0) ? _beaconPlayerId0 : -1;
+            designated[1] = IsPlayerActiveInList(players, _beaconPlayerId1) ? _beaconPlayerId1 : -1;
+            designated[2] = IsPlayerActiveInList(players, _beaconPlayerId2) ? _beaconPlayerId2 : -1;
+
+            for (int k = 0; k < 3; k++)
+            {
+                if (designated[k] == localId) return k;
+            }
+
+            // 空きスロット数を計算
+            int openSlots = 0;
+            for (int k = 0; k < 3; k++)
+            {
+                if (designated[k] < 0) openSlots++;
+            }
+            if (openSlots <= 0) return 3;
+
+            bool hasDesignatedPerformerBeacon = designated[0] >= 0;
+            bool localIsPerformer = _isPerformer || _performerPlayerIds.Contains(localId);
+
+            // Slot 0 が明示指定されている場合は実演者に負荷を掛けないため、空き枠の自動補完から実演者を除外する
+            if (hasDesignatedPerformerBeacon && localIsPerformer)
+            {
+                return 3;
+            }
+
+            int higherAutoCount = 0;
             for (int i = 0; i < players.Length; i++)
             {
                 if (!Utilities.IsValid(players[i])) continue;
                 int pid = players[i].playerId;
                 if (pid == localId) continue;
+                if (pid == designated[0] || pid == designated[1] || pid == designated[2]) continue;
 
                 bool otherIsPerformer = _performerPlayerIds.Contains(pid);
-                if (localIsPerformer)
+                if (hasDesignatedPerformerBeacon)
                 {
-                    if (otherIsPerformer && pid < localId)
+                    if (!otherIsPerformer && pid < localId)
                     {
-                        higherPriorityCount++;
+                        higherAutoCount++;
                     }
                 }
                 else
                 {
-                    if (otherIsPerformer || pid < localId)
+                    if (localIsPerformer)
                     {
-                        higherPriorityCount++;
+                        if (otherIsPerformer && pid < localId)
+                        {
+                            higherAutoCount++;
+                        }
+                    }
+                    else
+                    {
+                        if (otherIsPerformer || pid < localId)
+                        {
+                            higherAutoCount++;
+                        }
                     }
                 }
             }
-            return higherPriorityCount;
+
+            if (higherAutoCount >= openSlots) return 3;
+
+            int seenOpen = 0;
+            for (int k = 0; k < 3; k++)
+            {
+                if (designated[k] < 0)
+                {
+                    if (seenOpen == higherAutoCount) return k;
+                    seenOpen++;
+                }
+            }
+            return 3;
+        }
+
+        private bool IsPlayerActiveInList(VRCPlayerApi[] players, int targetId)
+        {
+            if (targetId < 0 || players == null) return false;
+            for (int i = 0; i < players.Length; i++)
+            {
+                if (Utilities.IsValid(players[i]) && players[i].playerId == targetId) return true;
+            }
+            return false;
         }
 
         private string GetPairKey(int player1, int player2)
@@ -1974,6 +2747,7 @@ namespace AppleteaSystems.StageSyncSystem
                 return;
             }
 
+            _lastLatencyRecalcTime = Time.time;
             float prevDelay = _networkDelay;
             _networkDelay = Mathf.Clamp(GetServerDelaySeconds(), 0f, 1f);
             if (_isStagePlaying && !_isWaitingForReady)
@@ -2016,6 +2790,10 @@ namespace AppleteaSystems.StageSyncSystem
             if (_isPerformer != _isInsidePerformerArea)
             {
                 _isPerformer = _isInsidePerformerArea;
+                if (_forcedPerformerBeaconActivatedInSession && !_isPerformer)
+                {
+                    _forcedPerformerBeaconRestoredAfterSession = true;
+                }
                 ApplyOffset();
                 ApplyPerformerObjects();
                 SyncLocalPerformerState();
@@ -2028,6 +2806,7 @@ namespace AppleteaSystems.StageSyncSystem
             if (_hasPendingLatencyUpdate)
             {
                 _hasPendingLatencyUpdate = false;
+                _postStageLatencyRecalcCount++;
                 UpdateNetworkDelay();
                 ApplyOffset();
                 if (HasActivePerformer())
@@ -2304,10 +3083,8 @@ namespace AppleteaSystems.StageSyncSystem
         private bool IsCurrentDirectionTrackLoaded()
         {
             if (_directions == null || _playingObjectIndex < 0 || _playingObjectIndex >= _directions.Length) return false;
-            DirectionObject dir = _directions[_playingObjectIndex];
-            if (dir == null || dir.videoURL == null) return false;
-
-            string targetUrl = dir.videoURL.Get();
+            VRCUrl effectiveUrl = GetEffectiveVideoUrl(_playingObjectIndex);
+            string targetUrl = effectiveUrl != null ? effectiveUrl.Get() : "";
             if (string.IsNullOrEmpty(targetUrl)) return false;
 
 #if SSS_YAMAPLAYER
@@ -2329,6 +3106,7 @@ namespace AppleteaSystems.StageSyncSystem
         {
             DirectionObject dir = _directions[objectIndex];
             if (dir == null) return;
+            VRCUrl targetUrl = GetEffectiveVideoUrl(objectIndex);
 
 #if SSS_YAMAPLAYER
             if (IsUsingYamaPlayer())
@@ -2340,11 +3118,22 @@ namespace AppleteaSystems.StageSyncSystem
 
                 // 既存トラック停止後に OnVideoPause で _paused = true を保持した状態で PlayTrack を1回のみシリアライズ実行する
                 StopLocalVideoPlayer();
+                if (YamaPlayer_controller.VideoPlayerHandle != null)
+                {
+                    YamaPlayer_controller.VideoPlayerHandle.UseFallbackHandle = false;
+                }
+                Yamadev.YamaStream.VideoPlayerType targetPlayerType = _useUnityVideoPlayerForSession
+                    ? Yamadev.YamaStream.VideoPlayerType.UnityVideoPlayer
+                    : Yamadev.YamaStream.VideoPlayerType.AVProVideoPlayer;
+                if (YamaPlayer_controller.VideoPlayerType != targetPlayerType)
+                {
+                    YamaPlayer_controller.VideoPlayerType = targetPlayerType;
+                }
                 YamaPlayer_controller.OnVideoPause();
                 Track track = Track.New(
-                    YamaPlayer_controller.VideoPlayerType,
+                    targetPlayerType,
                     dir.directionName,
-                    dir.videoURL
+                    targetUrl
                 );
                 YamaPlayer_controller.PlayTrack(track);
             }
@@ -2360,9 +3149,11 @@ namespace AppleteaSystems.StageSyncSystem
                 {
                     Iwasync_core.muted = true;
                 }
-                // AVPro (_MODE_STREAM) を使用することで YamaPlayer と同等のサブミリ秒精度クロック・低ジッター同期を実現する。
-                // また yt-dlp による新URL解決完了前に Pause() を呼ぶと旧ストリームが再Prepareされるため、Pause は OnVideoStart で行う。
-                Iwasync_core.PlayURL(_MODE_STREAM, dir.videoURL);
+                // 通常は AVPro (_MODE_STREAM) を使用し、フォールバック/強制指定時は UnityVideoPlayer (_MODE_VIDEO) を使用する。
+                // PlayURL 直後に Pause() を呼んで _paused = true を同一シリアライズで同期し、0秒地点で確実に停止させる。
+                uint targetMode = _useUnityVideoPlayerForSession ? _MODE_VIDEO : _MODE_STREAM;
+                Iwasync_core.PlayURL(targetMode, targetUrl);
+                Iwasync_core.Pause();
                 Iwasync_core.RequestSerialization();
             }
 #endif
@@ -2372,6 +3163,22 @@ namespace AppleteaSystems.StageSyncSystem
         {
 #if SSS_YAMAPLAYER
             if (IsUsingYamaPlayer()) return YamaPlayer_controller.IsPlaying;
+#endif
+#if SSS_IWASYNC
+            if (IsUsingIwaSync()) return Iwasync_core.isPlaying;
+#endif
+            return false;
+        }
+
+        private bool IsVideoPlayerLoadedForStandby()
+        {
+#if SSS_YAMAPLAYER
+            if (IsUsingYamaPlayer())
+            {
+                return !YamaPlayer_controller.Stopped &&
+                       !YamaPlayer_controller.IsLoading &&
+                       (YamaPlayer_controller.IsPlaying || YamaPlayer_controller.Paused);
+            }
 #endif
 #if SSS_IWASYNC
             if (IsUsingIwaSync()) return Iwasync_core.isPlaying;
@@ -2550,6 +3357,25 @@ namespace AppleteaSystems.StageSyncSystem
 #endif
         }
 
+        private void PreSeekPausedPlayerForStageStart()
+        {
+            float preTarget = Mathf.Max(0f, GetOffsetSeconds());
+            if (preTarget <= 0.001f) return;
+
+#if SSS_YAMAPLAYER
+            if (IsUsingYamaPlayer() && YamaPlayer_controller.VideoPlayerHandle != null && !YamaPlayer_controller.IsLive && IsVideoPlayerLoadedForStandby())
+            {
+                YamaPlayer_controller.VideoPlayerHandle.VideoTime = ClampStageVideoTime(preTarget);
+            }
+#endif
+#if SSS_IWASYNC
+            if (IsUsingIwaSync() && Iwasync_core.isPlaying && _iwaSyncBridge != null)
+            {
+                _iwaSyncBridge.SeekDirect(ClampStageVideoTime(preTarget));
+            }
+#endif
+        }
+
         private void SyncTimelineToTargetStageTime()
         {
             if (!_isStagePlaying || _playingObjectIndex < 0 || _playingObjectIndex >= _directions.Length) return;
@@ -2606,29 +3432,37 @@ namespace AppleteaSystems.StageSyncSystem
 #if SSS_YAMAPLAYER
             if (IsUsingYamaPlayer())
             {
-                if (YamaPlayer_controller.VideoPlayerHandle != null)
+                // 非Ownerで既に新セッションの動画ロードが開始されている場合は Stop() / OnVideoStop() で新ロードを潰さない
+                bool isNewYamaSessionLoading = !Networking.IsOwner(gameObject) && _isWaitingForReady &&
+                    IsCurrentDirectionTrackLoaded() &&
+                    (YamaPlayer_controller.IsLoading || YamaPlayer_controller.IsPlaying || (Time.time - YamaPlayer_controller.LastLoaded <= 2.0f));
+                if (isNewYamaSessionLoading)
                 {
-                    YamaPlayer_controller.VideoPlayerHandle.Stop();
-                    // VideoPlayerHandle._stopped が既に true の場合でも、先行URL解決後にAVProが開き始めたストリームを確実に閉じる
-                    BaseVRCVideoPlayer basePlayer = YamaPlayer_controller.VideoPlayerHandle.GetComponent<BaseVRCVideoPlayer>();
-                    if (basePlayer != null)
+                    YamaPlayer_controller.OnVideoPause();
+                }
+                else
+                {
+                    if (YamaPlayer_controller.VideoPlayerHandle != null)
                     {
-                        basePlayer.Stop();
-                    }
-                    if (YamaPlayer_controller.VideoPlayerHandle.FallbackHandle != null)
-                    {
-                        BaseVRCVideoPlayer fallbackBase = YamaPlayer_controller.VideoPlayerHandle.FallbackHandle.GetComponent<BaseVRCVideoPlayer>();
-                        if (fallbackBase != null)
+                        YamaPlayer_controller.VideoPlayerHandle.Stop();
+                        BaseVRCVideoPlayer basePlayer = YamaPlayer_controller.VideoPlayerHandle.GetComponent<BaseVRCVideoPlayer>();
+                        if (basePlayer != null)
                         {
-                            fallbackBase.Stop();
+                            basePlayer.Stop();
+                        }
+                        if (YamaPlayer_controller.VideoPlayerHandle.FallbackHandle != null)
+                        {
+                            BaseVRCVideoPlayer fallbackBase = YamaPlayer_controller.VideoPlayerHandle.FallbackHandle.GetComponent<BaseVRCVideoPlayer>();
+                            if (fallbackBase != null)
+                            {
+                                fallbackBase.Stop();
+                            }
                         }
                     }
-                }
-                // エラー後や終了後など VideoPlayerHandle._stopped が既に true の場合でも
-                // YamaPlayer 内部の _retryTargetUrl と Track を確実にクリアして自動リトライ暴発や同一URL再再生無視を防ぐ
-                if (!string.IsNullOrEmpty(YamaPlayer_controller.Track.GetUrl()))
-                {
-                    YamaPlayer_controller.OnVideoStop();
+                    if (!string.IsNullOrEmpty(YamaPlayer_controller.Track.GetUrl()))
+                    {
+                        YamaPlayer_controller.OnVideoStop();
+                    }
                 }
             }
 #endif
@@ -2642,12 +3476,13 @@ namespace AppleteaSystems.StageSyncSystem
                 else
                 {
                     // 非OwnerはIwasync_core.Stop()を呼んではいけない（ローカルの_urlがEmptyに破棄されてしまうため）
-                    // 代わりに再生中であれば一時停止し、基盤のハードウェアプレイヤーのみ直接停止して旧ストリームを閉じる
                     if (!Iwasync_core.paused)
                     {
                         Iwasync_core.Pause();
                     }
-                    if (_iwaSyncBridge != null)
+                    // VideoCore.OnDeserializationによって既に新セッションの動画ロードが始まっている場合はStopDirect()で新ロードを潰さない
+                    bool isNewSessionLoading = _isWaitingForReady && IsCurrentDirectionTrackLoaded() && (Iwasync_core.isPrepared || Iwasync_core.isPlaying);
+                    if (!isNewSessionLoading && _iwaSyncBridge != null)
                     {
                         _iwaSyncBridge.StopDirect();
                     }

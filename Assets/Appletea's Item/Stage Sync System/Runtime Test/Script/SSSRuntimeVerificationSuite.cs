@@ -1,0 +1,187 @@
+using UdonSharp;
+using UnityEngine;
+using UnityEngine.UI;
+using VRC.SDKBase;
+
+namespace AppleteaSystems.StageSyncSystem
+{
+    /// <summary>
+    /// 遅延計算最適化用 SSSDelayDebugMonitor とは独立した、バグ検証・負荷原因特定用ランタイム自動テストスイート。
+    /// SSSCore を片方向参照し、テストシーンに配置したときのみ動作する（本番では削除可能）。
+    /// </summary>
+    [UdonBehaviourSyncMode(BehaviourSyncMode.None)]
+    public class SSSRuntimeVerificationSuite : UdonSharpBehaviour
+    {
+        [SerializeField] private SSSCore _sssCore;
+        [SerializeField] private Text _overlayText;
+
+        private int _prevPhase = 0; // 0=Idle, 1=Loading, 2=LoadedStandby, 3=Playing
+        private float _phaseEnterTime = 0f;
+
+        private float _loadingMaxMs = 0f;
+        private int _loadingSpikes33 = 0;
+        private float _standbyMaxMs = 0f;
+        private int _standbySpikes33 = 0;
+        private float _playStartMaxMs = 0f;
+        private int _playStartSpikes33 = 0;
+        private float _playingSteadyMaxMs = 0f;
+        private int _playingSteadySpikes33 = 0;
+
+        private bool _hadPlayerJoinOrLeaveDuringStage = false;
+        private bool _assertPerformerExcludedPass = true;
+        private bool _assertForcedPerfAppliedPass = true;
+        private bool _wasForcedPerfSlot0 = false;
+
+        public SSSCore Core
+        {
+            get => _sssCore;
+            set => _sssCore = value;
+        }
+
+        public Text OverlayText
+        {
+            get => _overlayText;
+            set => _overlayText = value;
+        }
+
+        void Start()
+        {
+            Debug.Log($"[SSS-RT] Initialized | Core={_sssCore != null}");
+            if (_sssCore == null)
+            {
+                Debug.LogWarning("[SSS-RT] WARNING: _sssCore is null! Please bind SSSCore in Inspector or run 'Create Runtime Verification Suite in Scene'.");
+                if (_overlayText != null) _overlayText.text = "[SSS-RT] ERROR: _sssCore is null!";
+                return;
+            }
+
+            Debug.Log("[SSS-RT] Ready (Waiting for stage load...)");
+            if (_overlayText != null)
+            {
+                _overlayText.text = "[SSS-RT] Ready (Waiting for stage load...)";
+            }
+        }
+
+        void Update()
+        {
+            if (_sssCore == null) return;
+
+            int phase = 0;
+            if (_sssCore.IsWaitingForReady) phase = 1;
+            else if (_sssCore.IsLoadedStandby) phase = 2;
+            else if (_sssCore.IsStagePlaying) phase = 3;
+
+            float dtMs = Time.unscaledDeltaTime * 1000f;
+
+            if (phase != _prevPhase)
+            {
+                OnPhaseChanged(_prevPhase, phase);
+                _prevPhase = phase;
+                _phaseEnterTime = Time.time;
+            }
+
+            if (phase == 1)
+            {
+                if (dtMs > _loadingMaxMs) _loadingMaxMs = dtMs;
+                if (dtMs > 33.3f) _loadingSpikes33++;
+            }
+            else if (phase == 2)
+            {
+                if (dtMs > _standbyMaxMs) _standbyMaxMs = dtMs;
+                if (dtMs > 33.3f) _standbySpikes33++;
+            }
+            else if (phase == 3)
+            {
+                float elapsed = Time.time - _phaseEnterTime;
+                if (elapsed <= 0.5f)
+                {
+                    if (dtMs > _playStartMaxMs) _playStartMaxMs = dtMs;
+                    if (dtMs > 33.3f) _playStartSpikes33++;
+                }
+                else
+                {
+                    if (dtMs > _playingSteadyMaxMs) _playingSteadyMaxMs = dtMs;
+                    if (dtMs > 33.3f) _playingSteadySpikes33++;
+                }
+            }
+        }
+
+        public override void OnPlayerJoined(VRCPlayerApi player)
+        {
+            if (_sssCore != null && _sssCore.IsStagePlaying && Utilities.IsValid(player) && !player.isLocal)
+            {
+                _hadPlayerJoinOrLeaveDuringStage = true;
+            }
+        }
+
+        public override void OnPlayerLeft(VRCPlayerApi player)
+        {
+            if (_sssCore != null && _sssCore.IsStagePlaying && Utilities.IsValid(player) && !player.isLocal)
+            {
+                _hadPlayerJoinOrLeaveDuringStage = true;
+            }
+        }
+
+        private void OnPhaseChanged(int oldPhase, int newPhase)
+        {
+            if (newPhase == 1)
+            {
+                _loadingMaxMs = 0f; _loadingSpikes33 = 0;
+                _standbyMaxMs = 0f; _standbySpikes33 = 0;
+                _playStartMaxMs = 0f; _playStartSpikes33 = 0;
+                _playingSteadyMaxMs = 0f; _playingSteadySpikes33 = 0;
+                _hadPlayerJoinOrLeaveDuringStage = false;
+                _assertPerformerExcludedPass = true;
+                _assertForcedPerfAppliedPass = true;
+                _wasForcedPerfSlot0 = _sssCore.IsLocalForcedPerformerBeacon;
+                if (_overlayText != null) _overlayText.text = "[SSS-RT] Phase: Loading...";
+            }
+            else if (newPhase == 2)
+            {
+                if (_overlayText != null) _overlayText.text = "[SSS-RT] Phase: LoadedStandby (Ready to Play)";
+            }
+            else if (newPhase == 3)
+            {
+                if (_overlayText != null) _overlayText.text = "[SSS-RT] Phase: Playing...";
+                // 実演者ビーコン除外チェック
+                if (_sssCore.BeaconPlayerId0 >= 0 && !_sssCore.IsLocalForcedPerformerBeacon && _sssCore.IsInsidePerformerArea)
+                {
+                    if (_sssCore.LocalBeaconIndex < 3) _assertPerformerExcludedPass = false;
+                }
+                // Slot 1 強制演者モードチェック
+                if (_wasForcedPerfSlot0 && !_sssCore.IsPerformer)
+                {
+                    _assertForcedPerfAppliedPass = false;
+                }
+            }
+            else if (newPhase == 0 && oldPhase != 0)
+            {
+                DumpSummaryReport();
+            }
+        }
+
+        public void DumpSummaryReport()
+        {
+            if (_sssCore == null) return;
+
+            bool zeroPingPass = _sssCore.PlaybackLatencyRpcCount == 0;
+            bool postRecalcPass = !_hadPlayerJoinOrLeaveDuringStage || (_sssCore.PostStageLatencyRecalcCount > 0);
+            bool forcedRestoredPass = !_wasForcedPerfSlot0 || (_sssCore.IsPerformer == _sssCore.IsInsidePerformerArea);
+
+            int localId = Utilities.IsValid(Networking.LocalPlayer) ? Networking.LocalPlayer.playerId : -1;
+            string summary =
+                $"[SSS-RT-SUMMARY] Local=P{localId} | BeaconIdx={_sssCore.LocalBeaconIndex} | ForcedSlot0={_wasForcedPerfSlot0}\n" +
+                $"  [ASSERT] ZeroPlaybackPing: {(zeroPingPass ? "PASS" : "FAIL")} (rpcCount={_sssCore.PlaybackLatencyRpcCount})\n" +
+                $"  [ASSERT] PostStageRecalc: {(postRecalcPass ? "PASS" : "FAIL")} (joinedOrLeft={_hadPlayerJoinOrLeaveDuringStage}, recalcCount={_sssCore.PostStageLatencyRecalcCount})\n" +
+                $"  [ASSERT] PerformerExcludedFromAutoBeacon: {(_assertPerformerExcludedPass ? "PASS" : "FAIL")}\n" +
+                $"  [ASSERT] ForcedPerformerSlot0AppliedAndRestored: {((_assertForcedPerfAppliedPass && forcedRestoredPass) ? "PASS" : "FAIL")}\n" +
+                $"  [HITCH] LoadingMax={_loadingMaxMs:F1}ms(>33ms:{_loadingSpikes33}) | StandbyMax={_standbyMaxMs:F1}ms(>33ms:{_standbySpikes33}) | PlayStart0.5sMax={_playStartMaxMs:F1}ms(>33ms:{_playStartSpikes33}) | SteadyMax={_playingSteadyMaxMs:F1}ms(>33ms:{_playingSteadySpikes33})\n" +
+                $"  [TRACE] LastAbortReason='{_sssCore.LastAbortReason}' | LastVideoError='{_sssCore.LastVideoErrorSummary}'";
+
+            Debug.Log(summary);
+            if (_overlayText != null)
+            {
+                _overlayText.text = summary;
+            }
+        }
+    }
+}

@@ -21,6 +21,10 @@ namespace AppleteaSystems.StageSyncSystem
         private GameObject _triggerVisualObject;
 
         [SerializeField]
+        [Tooltip("子機の見た目Renderer (TriggerMesh)")]
+        private Renderer _triggerRenderer;
+
+        [SerializeField]
         private VRC_Pickup _pickup;
 
         [SerializeField]
@@ -28,6 +32,16 @@ namespace AppleteaSystems.StageSyncSystem
 
         [SerializeField]
         private Collider _pickupCollider;
+
+        private const int STATE_IDLE = 0;
+        private const int STATE_RED = 1;
+        private const int STATE_ORANGE = 2;
+        private const int STATE_GREEN = 3;
+
+        private MaterialPropertyBlock _mpb;
+        private int _currentColorState = -1;
+
+        public int CurrentColorState => _currentColorState;
 
         public SSSPerformerUIController PerformerUIController
         {
@@ -78,6 +92,14 @@ namespace AppleteaSystems.StageSyncSystem
                     _triggerVisualObject = meshTrans.gameObject;
                 }
             }
+            if (_triggerVisualObject != null && _triggerRenderer == null)
+            {
+                _triggerRenderer = _triggerVisualObject.GetComponentInChildren<Renderer>(true);
+            }
+            if (_mpb == null)
+            {
+                _mpb = new MaterialPropertyBlock();
+            }
             if (_performerUIController == null)
             {
                 _performerUIController = GetComponentInParent<SSSPerformerUIController>(true);
@@ -86,6 +108,14 @@ namespace AppleteaSystems.StageSyncSystem
 
         public override void OnPickupUseDown()
         {
+            if (_triggerVisualObject != null && _triggerRenderer == null)
+            {
+                _triggerRenderer = _triggerVisualObject.GetComponentInChildren<Renderer>(true);
+            }
+            if (_mpb == null)
+            {
+                _mpb = new MaterialPropertyBlock();
+            }
             if (_performerUIController == null) return;
 
             // 親機コントローラ経由で現在の予約演出の発火をリクエスト
@@ -125,6 +155,25 @@ namespace AppleteaSystems.StageSyncSystem
             {
                 transform.localPosition = Vector3.zero;
                 transform.localRotation = Quaternion.identity;
+            }
+        }
+
+        public void SetStatusVisual(int colorState, Color color, bool emitGlow)
+        {
+            InitializeComponents();
+            _currentColorState = colorState;
+
+            if (_triggerRenderer != null)
+            {
+                _triggerRenderer.GetPropertyBlock(_mpb);
+                _mpb.SetColor("_Color", color);
+                _mpb.SetColor("_EmissionColor", emitGlow ? (color * 0.7f) : Color.black);
+                _triggerRenderer.SetPropertyBlock(_mpb);
+            }
+
+            if (_pickup != null)
+            {
+                _pickup.UseText = colorState == STATE_GREEN ? "Play Stage" : "";
             }
         }
 
