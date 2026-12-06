@@ -475,7 +475,7 @@ namespace AppleteaSystems.StageSyncSystem
             }
         }
 
-        private static Transform FindDescendantByName(Transform root, string targetName)
+        internal static Transform FindDescendantByName(Transform root, string targetName)
         {
             if (root == null || string.IsNullOrEmpty(targetName)) return null;
             for (int i = 0; i < root.childCount; i++)
