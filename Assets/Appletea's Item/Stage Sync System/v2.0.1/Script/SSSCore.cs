@@ -187,6 +187,9 @@ namespace AppleteaSystems.StageSyncSystem
         bool _hasFallenBackInSession = false;
         bool _useFallbackDelay = false;
 
+        [Header("Observability (Structured Logging)")]
+        [SerializeField] bool _enableStructuredLog = false;
+
         #region Accessor
 
         public DirectionObject[] Directions
@@ -281,6 +284,11 @@ namespace AppleteaSystems.StageSyncSystem
             set => _forceUnityVideoPlayer = value;
         }
         public bool IsUsingUnityVideoPlayerFallback => _useUnityVideoPlayerForSession;
+        public bool EnableStructuredLog
+        {
+            get => _enableStructuredLog;
+            set => _enableStructuredLog = value;
+        }
         public float CurrentVideoTime => GetCurrentVideoTime();
         public float CurrentVideoDuration => DebugVideoDuration;
 
@@ -691,11 +699,15 @@ namespace AppleteaSystems.StageSyncSystem
                 }
             }
 
+            LogStructuredEvent("PlayerLeft", $"pid={(Utilities.IsValid(player) ? player.playerId : -1)}");
+
             if (_uiController != null)
             {
                 _uiController.RefreshDelayStatusUI();
                 _uiController.RefreshBeaconAssignmentUI();
             }
+
+            LogStructuredEvent("PlayerJoined", $"pid={(Utilities.IsValid(player) ? player.playerId : -1)}");
 
             if (Networking.IsOwner(gameObject) && _isWaitingForReady)
             {
@@ -705,6 +717,7 @@ namespace AppleteaSystems.StageSyncSystem
 
         public override void OnDeserialization()
         {
+            LogStructuredEvent("OnDeserialization", $"wait={_isWaitingForReady} standby={_isLoadedStandby} play={_isStagePlaying} obj={_playingObjectIndex}");
             if (_isWaitingForReady)
             {
                 ApplyForcedPerformerBeaconModeIfNeeded();
@@ -794,6 +807,7 @@ namespace AppleteaSystems.StageSyncSystem
         // 外部呼出し用
         public void StartHandling(int objectIndex)
         {
+            LogStructuredEvent("StartHandling", $"obj={objectIndex}");
             if (_directions == null || objectIndex < 0 || objectIndex >= _directions.Length) return;
             if (_directions[objectIndex] == null) return;
 
@@ -853,6 +867,7 @@ namespace AppleteaSystems.StageSyncSystem
 
         public override void OnVideoReady()
         {
+            LogStructuredEvent("OnVideoReady", $"wait={_isWaitingForReady} play={_isStagePlaying}");
             if (_isWaitingForReady || _isLoadedStandby)
             {
                 if (_isWaitingForCooldownLoad || !IsCurrentDirectionTrackLoaded()) return;
@@ -994,6 +1009,7 @@ namespace AppleteaSystems.StageSyncSystem
 
         public override void OnVideoEnd()
         {
+            LogStructuredEvent("OnVideoEnd", $"obj={_playingObjectIndex}");
             int completedObjectIndex = _playingObjectIndex;
             _isWaitingForReady = false;
             _isLoadedStandby = false;
@@ -1033,6 +1049,7 @@ namespace AppleteaSystems.StageSyncSystem
 
         public override void OnVideoError(VideoError videoError)
         {
+            LogStructuredEvent("OnVideoError", $"err={videoError}");
             _lastVideoErrorSummary = videoError.ToString();
             Debug.Log($"[SSS-Lifecycle] OnVideoError: {videoError} | Session={_playbackSessionId} | Waiting={_isWaitingForReady}");
 
@@ -1497,6 +1514,7 @@ namespace AppleteaSystems.StageSyncSystem
         [NetworkCallable(100)]
         public void NetOnBeginLoading(int sessionId, int objectIndex)
         {
+            LogStructuredEvent("NetOnBeginLoading", $"sessionId={sessionId} obj={objectIndex}");
             // 連打時に古いセッションの遅延イベントが後から到着した場合は無視する
             if (sessionId < _playbackSessionId) return;
 
@@ -1573,6 +1591,7 @@ namespace AppleteaSystems.StageSyncSystem
         [NetworkCallable(100)]
         public void NetNotifyPlayerLoadStatus(int sessionId, int playerId, bool isSuccess, bool isPerformer, int sendServerTime)
         {
+            LogStructuredEvent("NetNotifyLoadStatus", $"pid={playerId} ok={isSuccess} perf={isPerformer}");
             UpdatePerformerIdList(playerId, isPerformer);
 
             // 動画ロード完了通知のサーバー時刻をピギーバック活用し、yt-dlp負荷が収まった状態での高精度な片道遅延サンプルを取得する
@@ -1815,6 +1834,7 @@ namespace AppleteaSystems.StageSyncSystem
         [NetworkCallable(100)]
         public void NetFallbackToUnityVideoPlayer(int sessionId, int objectIndex)
         {
+            LogStructuredEvent("NetUnityFallback", $"sessionId={sessionId} obj={objectIndex}");
             if (!_isWaitingForReady || sessionId != _playbackSessionId) return;
 
             _hasFallenBackInSession = true;
@@ -1856,6 +1876,7 @@ namespace AppleteaSystems.StageSyncSystem
         public void NetEnterLoadedStandby(int sessionId, int objectIndex)
         {
             if (sessionId != _playbackSessionId) return;
+            LogStructuredEvent("NetEnterLoadedStandby", $"sessionId={sessionId} obj={objectIndex}");
 
             _isWaitingForReady = false;
             _isLoadedStandby = true;
@@ -2131,6 +2152,7 @@ namespace AppleteaSystems.StageSyncSystem
         public void NetAbortStagePlayback(int sessionId)
         {
             if (sessionId != _playbackSessionId) return;
+            LogStructuredEvent("NetAbortPlayback", $"sessionId={sessionId} reason={_lastAbortReason}");
 
             _isWaitingForReady = false;
             _isLoadedStandby = false;
@@ -2165,6 +2187,7 @@ namespace AppleteaSystems.StageSyncSystem
             // 直前に押した古いセッションの再生開始イベントが遅れて到着した場合は無視する
             if (sessionId != _playbackSessionId) return;
             if (_localStartedSessionId == sessionId) return;
+            LogStructuredEvent("NetStartPlayback", $"sessionId={sessionId} obj={objectIndex} startMs={startServerTime} fb={startedInFallback}");
             _localStartedSessionId = sessionId;
 
             _isWaitingForCooldownLoad = false;
@@ -2404,17 +2427,47 @@ namespace AppleteaSystems.StageSyncSystem
             VRCPlayerApi[] players = new VRCPlayerApi[count];
             VRCPlayerApi.GetPlayers(players);
 
+            int[] playerIds = new int[count];
+            int validCount = 0;
+            for (int i = 0; i < players.Length; i++)
+            {
+                if (Utilities.IsValid(players[i]))
+                {
+                    playerIds[validCount] = players[i].playerId;
+                    validCount++;
+                }
+            }
+            int[] activePlayerIds = new int[validCount];
+            for (int i = 0; i < validCount; i++) activePlayerIds[i] = playerIds[i];
+
+            int perfCount = _performerPlayerIds != null ? _performerPlayerIds.Count : 0;
+            int[] performerIds = new int[perfCount + (_isPerformer ? 1 : 0)];
+            for (int i = 0; i < perfCount; i++)
+            {
+                performerIds[i] = _performerPlayerIds[i].Int;
+            }
+            if (_isPerformer)
+            {
+                performerIds[perfCount] = localId;
+            }
+
+            return ResolveBeaconIndexPure(localId, activePlayerIds, performerIds, _beaconPlayerId0, _beaconPlayerId1, _beaconPlayerId2);
+        }
+
+        public int ResolveBeaconIndexPure(int localId, int[] playerIds, int[] performerIds, int slot0, int slot1, int slot2)
+        {
+            if (playerIds == null || playerIds.Length == 0) return 0;
+
             int[] designated = new int[3];
-            designated[0] = IsPlayerActiveInList(players, _beaconPlayerId0) ? _beaconPlayerId0 : -1;
-            designated[1] = IsPlayerActiveInList(players, _beaconPlayerId1) ? _beaconPlayerId1 : -1;
-            designated[2] = IsPlayerActiveInList(players, _beaconPlayerId2) ? _beaconPlayerId2 : -1;
+            designated[0] = ContainsInt(playerIds, slot0) ? slot0 : -1;
+            designated[1] = ContainsInt(playerIds, slot1) ? slot1 : -1;
+            designated[2] = ContainsInt(playerIds, slot2) ? slot2 : -1;
 
             for (int k = 0; k < 3; k++)
             {
                 if (designated[k] == localId) return k;
             }
 
-            // 空きスロット数を計算
             int openSlots = 0;
             for (int k = 0; k < 3; k++)
             {
@@ -2423,7 +2476,7 @@ namespace AppleteaSystems.StageSyncSystem
             if (openSlots <= 0) return 3;
 
             bool hasDesignatedPerformerBeacon = designated[0] >= 0;
-            bool localIsPerformer = _isPerformer || _performerPlayerIds.Contains(localId);
+            bool localIsPerformer = ContainsInt(performerIds, localId);
 
             // Slot 0 が明示指定されている場合は実演者に負荷を掛けないため、空き枠の自動補完から実演者を除外する
             if (hasDesignatedPerformerBeacon && localIsPerformer)
@@ -2432,14 +2485,13 @@ namespace AppleteaSystems.StageSyncSystem
             }
 
             int higherAutoCount = 0;
-            for (int i = 0; i < players.Length; i++)
+            for (int i = 0; i < playerIds.Length; i++)
             {
-                if (!Utilities.IsValid(players[i])) continue;
-                int pid = players[i].playerId;
+                int pid = playerIds[i];
                 if (pid == localId) continue;
                 if (pid == designated[0] || pid == designated[1] || pid == designated[2]) continue;
 
-                bool otherIsPerformer = _performerPlayerIds.Contains(pid);
+                bool otherIsPerformer = ContainsInt(performerIds, pid);
                 if (hasDesignatedPerformerBeacon)
                 {
                     if (!otherIsPerformer && pid < localId)
@@ -2478,6 +2530,16 @@ namespace AppleteaSystems.StageSyncSystem
                 }
             }
             return 3;
+        }
+
+        private bool ContainsInt(int[] arr, int value)
+        {
+            if (arr == null || value < 0) return false;
+            for (int i = 0; i < arr.Length; i++)
+            {
+                if (arr[i] == value) return true;
+            }
+            return false;
         }
 
         private bool IsPlayerActiveInList(VRCPlayerApi[] players, int targetId)
@@ -2578,7 +2640,7 @@ namespace AppleteaSystems.StageSyncSystem
             return _directedPairDelays.ContainsKey(keyAB) && _directedPairDelays.ContainsKey(keyBA);
         }
 
-        private float ComputeMedianFromBuffer(int[] buffer, int count)
+        public float ComputeMedianFromBuffer(int[] buffer, int count)
         {
             if (count <= 0) return -1f;
             for (int i = 1; i < count; i++)
@@ -2877,8 +2939,21 @@ namespace AppleteaSystems.StageSyncSystem
         {
             if (Utilities.IsValid(Networking.LocalPlayer) && !Networking.IsOwner(Networking.LocalPlayer, gameObject))
             {
+                VRCPlayerApi prevOwner = Networking.GetOwner(gameObject);
+                int prevOwnId = Utilities.IsValid(prevOwner) ? prevOwner.playerId : -1;
                 Networking.SetOwner(Networking.LocalPlayer, gameObject);
+                LogStructuredEvent("TakeOwnership", $"prevOwn={prevOwnId}");
             }
+        }
+
+        private void LogStructuredEvent(string evName, string details)
+        {
+            if (!_enableStructuredLog) return;
+            int serverMs = Networking.GetServerTimeInMilliseconds();
+            int meId = Utilities.IsValid(Networking.LocalPlayer) ? Networking.LocalPlayer.playerId : -1;
+            VRCPlayerApi owner = Networking.GetOwner(gameObject);
+            int ownId = Utilities.IsValid(owner) ? owner.playerId : -1;
+            Debug.Log($"[SSS][T={serverMs}][Me={meId}][Own={ownId}][Sess={_playbackSessionId}][Ev={evName}] {details}");
         }
 
         private void ApplyPerformerObjects()

@@ -119,38 +119,61 @@ namespace AppleteaSystems.StageSyncSystem
             Check("Runtime Suite: SSSRuntimeVerificationSuite ProgramAsset ready",
                 UdonSharpEditor.UdonSharpEditorUtility.GetUdonSharpProgramAsset(typeof(SSSRuntimeVerificationSuite)) != null);
 
-            // Performer Trigger 状態マシン & Force Launch 例外ルール単体テスト
+            // Performer Trigger 状態マシン & Force Launch 例外ルール単体テスト（実関数呼び出し）
             Check("Performer Trigger API: SSSPerformerTrigger.SetStatusVisual exists",
                 typeof(SSSPerformerTrigger).GetMethod("SetStatusVisual", flags) != null);
             Check("Performer Trigger API: SSSPerformerUIController.RefreshTriggerStatusVisual exists",
                 typeof(SSSPerformerUIController).GetMethod("RefreshTriggerStatusVisual", flags) != null);
 
-            Check("Trigger State: Idle -> Neutral(0)", SimulateTriggerState(false, false, 0, 3, 50f, false, false, true, false, false) == 0);
-            Check("Trigger State: LoadedStandby -> Green(3)", SimulateTriggerState(false, true, 2, 3, 50f, false, false, true, true, false) == 3);
-            Check("Trigger State: Strict 0/3 -> Red(1)", SimulateTriggerState(true, false, 0, 3, 50f, false, false, true, false, false) == 1);
-            Check("Trigger State: Strict 1/3 (<50% ready) -> Red(1)", SimulateTriggerState(true, false, 1, 3, 50f, false, false, true, false, false) == 1);
-            Check("Trigger State: Strict 2/3 (>=threshold, not 100%) -> Orange(2)", SimulateTriggerState(true, false, 2, 3, 50f, false, false, true, false, false) == 2);
-            Check("Trigger State: Strict 3/3 (perf ready) -> Green(3)", SimulateTriggerState(true, false, 3, 3, 50f, false, false, true, true, false) == 3);
-            Check("Trigger State: Strict 2/3 (perf error) -> Red(1)", SimulateTriggerState(true, false, 2, 3, 50f, false, false, true, false, true) == 1);
-            Check("Trigger State: IgnoreThreshold 1/3 (perf ready) -> Green(3)", SimulateTriggerState(true, false, 1, 3, 50f, true, false, true, true, false) == 3);
-            Check("Trigger State: IgnoreThreshold 1/3 (perf NOT ready) -> Red(1)", SimulateTriggerState(true, false, 1, 3, 50f, true, false, true, false, false) == 1);
-            Check("Trigger State: IgnorePerformer 2/3 (perf error) -> Green(3)", SimulateTriggerState(true, false, 2, 3, 50f, false, true, true, false, true) == 3);
-            Check("Trigger State: IgnoreBoth 0/3 -> Green(3)", SimulateTriggerState(true, false, 0, 3, 50f, true, true, true, false, true) == 3);
+            GameObject tempPerfGO = new GameObject("__SSS_TempPerformerUI");
+            tempPerfGO.hideFlags = HideFlags.HideAndDontSave;
+            try
+            {
+                SSSPerformerUIController tempPerfUI = tempPerfGO.AddComponent<SSSPerformerUIController>();
+                Check("Trigger State: Idle -> Neutral(0)", tempPerfUI.EvaluateTriggerStatusPure(false, false, 0, 3, 50f, false, false, true, false, false) == 0);
+                Check("Trigger State: LoadedStandby -> Green(3)", tempPerfUI.EvaluateTriggerStatusPure(false, true, 2, 3, 50f, false, false, true, true, false) == 3);
+                Check("Trigger State: Strict 0/3 -> Red(1)", tempPerfUI.EvaluateTriggerStatusPure(true, false, 0, 3, 50f, false, false, true, false, false) == 1);
+                Check("Trigger State: Strict 1/3 (<50% ready) -> Red(1)", tempPerfUI.EvaluateTriggerStatusPure(true, false, 1, 3, 50f, false, false, true, false, false) == 1);
+                Check("Trigger State: Strict 2/3 (>=threshold, not 100%) -> Orange(2)", tempPerfUI.EvaluateTriggerStatusPure(true, false, 2, 3, 50f, false, false, true, false, false) == 2);
+                Check("Trigger State: Strict 3/3 (perf ready) -> Green(3)", tempPerfUI.EvaluateTriggerStatusPure(true, false, 3, 3, 50f, false, false, true, true, false) == 3);
+                Check("Trigger State: Strict 2/3 (perf error) -> Red(1)", tempPerfUI.EvaluateTriggerStatusPure(true, false, 2, 3, 50f, false, false, true, false, true) == 1);
+                Check("Trigger State: IgnoreThreshold 1/3 (perf ready) -> Green(3)", tempPerfUI.EvaluateTriggerStatusPure(true, false, 1, 3, 50f, true, false, true, true, false) == 3);
+                Check("Trigger State: IgnoreThreshold 1/3 (perf NOT ready) -> Red(1)", tempPerfUI.EvaluateTriggerStatusPure(true, false, 1, 3, 50f, true, false, true, false, false) == 1);
+                Check("Trigger State: IgnorePerformer 2/3 (perf error) -> Green(3)", tempPerfUI.EvaluateTriggerStatusPure(true, false, 2, 3, 50f, false, true, true, false, true) == 3);
+                Check("Trigger State: IgnoreBoth 0/3 -> Green(3)", tempPerfUI.EvaluateTriggerStatusPure(true, false, 0, 3, 50f, true, true, true, false, true) == 3);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(tempPerfGO);
+            }
 
-            // 4. ビーコン3名指定アルゴリズム単体テスト（全指定・一部指定時の実演者除外・退室フォールバック）
+            // 4. ビーコン3名指定・中央値計算アルゴリズム単体テスト（実関数呼び出し）
             int[] players = { 1, 2, 3, 4, 5 }; // P1=Performer, P2..P5=Audience
-            HashSet<int> performers = new HashSet<int> { 1 };
+            int[] performers = { 1 };
+            GameObject tempCoreGO = new GameObject("__SSS_TempCore");
+            tempCoreGO.hideFlags = HideFlags.HideAndDontSave;
+            try
+            {
+                SSSCore tempCore = tempCoreGO.AddComponent<SSSCore>();
+                Check("Beacon Designation Case A (P2=0)", tempCore.ResolveBeaconIndexPure(2, players, performers, 2, 3, 4) == 0);
+                Check("Beacon Designation Case A (P3=1)", tempCore.ResolveBeaconIndexPure(3, players, performers, 2, 3, 4) == 1);
+                Check("Beacon Designation Case A (P4=2)", tempCore.ResolveBeaconIndexPure(4, players, performers, 2, 3, 4) == 2);
+                Check("Beacon Designation Case A (P1 Performer excluded=3)", tempCore.ResolveBeaconIndexPure(1, players, performers, 2, 3, 4) == 3);
 
-            Check("Beacon Designation Case A (P2=0)", SimulateBeaconIndex(2, players, performers, 2, 3, 4) == 0);
-            Check("Beacon Designation Case A (P3=1)", SimulateBeaconIndex(3, players, performers, 2, 3, 4) == 1);
-            Check("Beacon Designation Case A (P4=2)", SimulateBeaconIndex(4, players, performers, 2, 3, 4) == 2);
-            Check("Beacon Designation Case A (P1 Performer excluded=3)", SimulateBeaconIndex(1, players, performers, 2, 3, 4) == 3);
+                Check("Beacon Designation Case B (Slot0=2, P1 excluded)", tempCore.ResolveBeaconIndexPure(1, players, performers, 2, -1, -1) == 3);
+                Check("Beacon Designation Case B (Slot0=2, P3=Slot1)", tempCore.ResolveBeaconIndexPure(3, players, performers, 2, -1, -1) == 1);
+                Check("Beacon Designation Case B (Slot0=2, P4=Slot2)", tempCore.ResolveBeaconIndexPure(4, players, performers, 2, -1, -1) == 2);
 
-            Check("Beacon Designation Case B (Slot0=2, P1 excluded)", SimulateBeaconIndex(1, players, performers, 2, -1, -1) == 3);
-            Check("Beacon Designation Case B (Slot0=2, P3=Slot1)", SimulateBeaconIndex(3, players, performers, 2, -1, -1) == 1);
-            Check("Beacon Designation Case B (Slot0=2, P4=Slot2)", SimulateBeaconIndex(4, players, performers, 2, -1, -1) == 2);
+                Check("Beacon Designation Case C (Left player fallback P1=0)", tempCore.ResolveBeaconIndexPure(1, players, performers, 99, -1, -1) == 0);
 
-            Check("Beacon Designation Case C (Left player fallback P1=0)", SimulateBeaconIndex(1, players, performers, 99, -1, -1) == 0);
+                Check("Latency Pure Math: ComputeMedianFromBuffer odd", Mathf.Approximately(tempCore.ComputeMedianFromBuffer(new int[] { 50, 10, 30 }, 3), 30f));
+                Check("Latency Pure Math: ComputeMedianFromBuffer even", Mathf.Approximately(tempCore.ComputeMedianFromBuffer(new int[] { 40, 10, 30, 20 }, 4), 25f));
+                Check("Latency Pure Math: ComputeMedianFromBuffer empty", Mathf.Approximately(tempCore.ComputeMedianFromBuffer(new int[0], 0), -1f));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(tempCoreGO);
+            }
 
             // 4b. YamaPlayer 待機判定・ビルド時ガード・RuntimeSuite ログ回帰テスト
             Check("YamaPlayer Fix: SSSCore has no !IsVideoPlayerPlaying() guard on YamaPlayer",
@@ -223,6 +246,33 @@ namespace AppleteaSystems.StageSyncSystem
                 }
             }
 
+            Check("Observability: SSSCore.EnableStructuredLog property exists",
+                coreType.GetProperty("EnableStructuredLog", flags) != null);
+
+            // 6b. Prefab シリアライズ互換スナップショット検証
+            GameObject mainPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Appletea's Item/Stage Sync System/v2.0.1/Stage Sync System.prefab");
+            Check("Serialization Snapshot: Stage Sync System.prefab loads", mainPrefab != null);
+            if (mainPrefab != null)
+            {
+                Check("Serialization Snapshot: DirectionController present", mainPrefab.GetComponentInChildren<DirectionController>(true) != null);
+                Check("Serialization Snapshot: SSSCore present", mainPrefab.GetComponentInChildren<SSSCore>(true) != null);
+                SSSUIController prefabUI = mainPrefab.GetComponentInChildren<SSSUIController>(true);
+                Check("Serialization Snapshot: SSSUIController present", prefabUI != null);
+                if (prefabUI != null)
+                {
+                    SerializedObject puiSO = new SerializedObject(prefabUI);
+                    SerializedProperty pSlots = puiSO.FindProperty("_beaconSlotButtons");
+                    Check("Serialization Snapshot: Prefab _beaconSlotButtons size == 3", pSlots != null && pSlots.arraySize == 3);
+                    Check("Serialization Snapshot: Prefab _playButton non-null", puiSO.FindProperty("_playButton")?.objectReferenceValue != null);
+                    Check("Serialization Snapshot: Prefab _stopButton non-null", puiSO.FindProperty("_stopButton")?.objectReferenceValue != null);
+                }
+                Check("Serialization Snapshot: SSSPerformerUIController present", mainPrefab.GetComponentInChildren<SSSPerformerUIController>(true) != null);
+                Check("Serialization Snapshot: SSSRuntimeManualSorter present", mainPrefab.GetComponentInChildren<SSSRuntimeManualSorter>(true) != null);
+                Check("Serialization Snapshot: SSSPerformerTrigger present", mainPrefab.GetComponentInChildren<SSSPerformerTrigger>(true) != null);
+                Check("Serialization Snapshot: SSSYamaBridge present", mainPrefab.GetComponentInChildren<SSSYamaBridge>(true) != null);
+                Check("Serialization Snapshot: SSSIwaSyncBridge present", mainPrefab.GetComponentInChildren<SSSIwaSyncBridge>(true) != null);
+            }
+
             sb.AppendLine();
             sb.AppendLine($"**Summary**: {passed} Passed, {failed} Failed.");
             string report = sb.ToString();
@@ -279,89 +329,6 @@ namespace AppleteaSystems.StageSyncSystem
             string report = sb.ToString();
             Debug.Log(report);
             SSSAutomatedTestReportWindow.ShowReport("Delay Simulation Report", report);
-        }
-
-        private static int SimulateBeaconIndex(int localId, int[] players, HashSet<int> performers, int slot0, int slot1, int slot2)
-        {
-            HashSet<int> active = new HashSet<int>(players);
-            int[] designated =
-            {
-                active.Contains(slot0) ? slot0 : -1,
-                active.Contains(slot1) ? slot1 : -1,
-                active.Contains(slot2) ? slot2 : -1
-            };
-
-            for (int k = 0; k < 3; k++)
-            {
-                if (designated[k] == localId) return k;
-            }
-
-            int openSlots = 0;
-            for (int k = 0; k < 3; k++) if (designated[k] < 0) openSlots++;
-            if (openSlots <= 0) return 3;
-
-            bool hasDesignatedPerf = designated[0] >= 0;
-            bool localIsPerf = performers.Contains(localId);
-            if (hasDesignatedPerf && localIsPerf) return 3;
-
-            int higher = 0;
-            foreach (int pid in players)
-            {
-                if (pid == localId) continue;
-                if (pid == designated[0] || pid == designated[1] || pid == designated[2]) continue;
-                bool otherPerf = performers.Contains(pid);
-                if (hasDesignatedPerf)
-                {
-                    if (!otherPerf && pid < localId) higher++;
-                }
-                else
-                {
-                    if (localIsPerf ? (otherPerf && pid < localId) : (otherPerf || pid < localId)) higher++;
-                }
-            }
-
-            if (higher >= openSlots) return 3;
-
-            int seenOpen = 0;
-            for (int k = 0; k < 3; k++)
-            {
-                if (designated[k] < 0)
-                {
-                    if (seenOpen == higher) return k;
-                    seenOpen++;
-                }
-            }
-            return 3;
-        }
-
-        private static int SimulateTriggerState(
-            bool isWaiting,
-            bool isLoadedStandby,
-            int readyCount,
-            int totalCount,
-            float thresholdPercent,
-            bool ignoreThreshold,
-            bool ignorePerformer,
-            bool hasPerformer,
-            bool performerReady,
-            bool performerError)
-        {
-            if (!isWaiting && !isLoadedStandby) return 0;
-            if (isLoadedStandby) return 3;
-
-            float thresholdRatio = Mathf.Clamp(thresholdPercent, 0f, 100f) / 100f;
-            bool allLoaded = totalCount > 0 && readyCount >= totalCount;
-            bool thresholdMet = allLoaded || (totalCount > 0 && (((float)(totalCount - readyCount) / totalCount) < thresholdRatio));
-            bool performerConditionMet = !hasPerformer || performerReady;
-
-            if (ignoreThreshold && ignorePerformer) return 3;
-            if (ignoreThreshold) return performerConditionMet ? 3 : 1;
-            if (ignorePerformer) return (allLoaded || thresholdMet) ? 3 : 1;
-
-            if (allLoaded && performerConditionMet) return 3;
-            if (performerError) return 1;
-            if (thresholdMet) return 2;
-            return 1;
         }
     }
 

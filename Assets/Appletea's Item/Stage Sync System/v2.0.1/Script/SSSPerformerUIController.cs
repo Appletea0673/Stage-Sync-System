@@ -876,6 +876,41 @@ namespace AppleteaSystems.StageSyncSystem
             bool performerReady = _mainUIController != null && _mainUIController.IsPerformerReadyInStatus;
             bool performerError = _mainUIController != null && _mainUIController.IsPerformerErrorInStatus;
 
+            return EvaluateTriggerStatusPure(
+                _sssCore.IsWaitingForReady,
+                _sssCore.IsLoadedStandby,
+                readyCount,
+                totalCount,
+                thresholdPercent,
+                ignoreThreshold,
+                ignorePerformer,
+                hasPerformer,
+                performerReady,
+                performerError);
+        }
+
+        public int EvaluateTriggerStatusPure(
+            bool isWaiting,
+            bool isLoadedStandby,
+            int readyCount,
+            int totalCount,
+            float thresholdPercent,
+            bool ignoreThreshold,
+            bool ignorePerformer,
+            bool hasPerformer,
+            bool performerReady,
+            bool performerError)
+        {
+            if (!isWaiting && !isLoadedStandby)
+            {
+                return TRIGGER_STATE_IDLE;
+            }
+            if (isLoadedStandby)
+            {
+                return TRIGGER_STATE_GREEN;
+            }
+
+            float thresholdRatio = Mathf.Clamp(thresholdPercent, 0f, 100f) / 100f;
             bool allLoaded = totalCount > 0 && readyCount >= totalCount;
             bool thresholdMet = allLoaded || (totalCount > 0 && (((float)(totalCount - readyCount) / totalCount) < thresholdRatio));
             bool performerConditionMet = !hasPerformer || performerReady;
