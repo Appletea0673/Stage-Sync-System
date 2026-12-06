@@ -11,6 +11,8 @@
 | [12_V3_SMOKE_TEST_CHECKLIST.md](12_V3_SMOKE_TEST_CHECKLIST.md) | v3.0 スモークテストチェックリスト（1P/2P/3P） |
 | [13_DELAY_OPTIMIZATION_DESIGN.md](13_DELAY_OPTIMIZATION_DESIGN.md) | 遅延計算最適化 設計・計画書（物理モデル・方式A/B/C・測定基盤） |
 | [14_DELAY_OPTIMIZATION_TEST_CHECKLIST.md](14_DELAY_OPTIMIZATION_TEST_CHECKLIST.md) | 遅延最適化システム群 手動テスト・実験チェックリスト（Exp-0〜Exp-5） |
+| [15_EDITOR_REFACTORING_PLAN.md](15_EDITOR_REFACTORING_PLAN.md) | Editor リファクタリング設計・計画書（Setup / Build / Shared / Maintenance / Test） |
+| [16_EDITOR_REFACTORING_MIGRATION_AND_TEST_CHECKLIST.md](16_EDITOR_REFACTORING_MIGRATION_AND_TEST_CHECKLIST.md) | v3.0 Editor リファクタリング移行手順 & 手動テストチェックリスト |
 
 ## Archived Documents (`docs/archive/`)
 

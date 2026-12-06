@@ -1,0 +1,295 @@
+using System;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using UnityEditor;
+using UnityEngine;
+
+namespace AppleteaSystems.StageSyncSystem
+{
+    public static class AutomatedVerificationTests
+    {
+        [MenuItem("Tools/Stage Sync System/Test/Run Automated Verification Tests")]
+        public static void RunAllTests()
+        {
+            StringBuilder sb = new StringBuilder();
+            int passed = 0;
+            int failed = 0;
+
+            void Check(string name, bool condition, string detail = "")
+            {
+                if (condition)
+                {
+                    passed++;
+                    sb.AppendLine($"[PASS] {name}");
+                }
+                else
+                {
+                    failed++;
+                    sb.AppendLine($"[FAIL] {name}" + (string.IsNullOrEmpty(detail) ? "" : $" — {detail}"));
+                }
+            }
+
+            sb.AppendLine("# Stage Sync System Automated Verification Report");
+            sb.AppendLine($"Timestamp: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+            sb.AppendLine();
+
+            Type coreType = typeof(SSSCore);
+            BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+
+            // 1. Zero-Overhead アーキテクチャ検証
+            Check("Zero-Overhead: SSSCore has no Update()", coreType.GetMethod("Update", flags) == null);
+            Check("Zero-Overhead: SSSCore has no LateUpdate()", coreType.GetMethod("LateUpdate", flags) == null);
+            Check("Zero-Overhead: SSSCore has no FixedUpdate()", coreType.GetMethod("FixedUpdate", flags) == null);
+            Check("Zero-Overhead: SSSCore has PollLoadingReadyState()", coreType.GetMethod("PollLoadingReadyState", flags) != null);
+            Check("Runtime/Editor Parity: SSSUIController.CompareTransformHierarchy exists", typeof(SSSUIController).GetMethod("CompareTransformHierarchy", flags) != null);
+            Check("Runtime/Editor Parity: DirectionListSync.CompareTransformHierarchy exists", typeof(DirectionListSync).GetMethod("CompareTransformHierarchy", flags) != null);
+            Check("Runtime/Editor Parity: SSSCore.IsProtectedSystemObject exists", coreType.GetMethod("IsProtectedSystemObject", flags) != null);
+            Check("Runtime/Editor Parity: DirectionControllerEditor.IsProtectedSystemObject exists", typeof(DirectionControllerEditor).GetMethod("IsProtectedSystemObject", flags) != null);
+
+            // 2. Load/Play 分離 API & 診断プロパティ存在確認
+            Check("Load/Play Split: SSSCore.IsLoadedStandby exists", coreType.GetProperty("IsLoadedStandby", flags) != null);
+            Check("Load/Play Split: SSSCore.RequestPlayOrForceLaunch exists", coreType.GetMethod("RequestPlayOrForceLaunch", flags) != null);
+            Check("Load/Play Split: SSSCore.RequestStopFromUI exists", coreType.GetMethod("RequestStopFromUI", flags) != null);
+            Check("Load/Play Split: SSSCore.NetRequestPlayLoaded exists", coreType.GetMethod("NetRequestPlayLoaded", flags) != null);
+            Check("Load/Play Split: SSSCore.ExecutePendingForceLaunchTimeout exists", coreType.GetMethod("ExecutePendingForceLaunchTimeout", flags) != null);
+            Check("Diagnostics: SSSCore.PlaybackLatencyRpcCount exists", coreType.GetProperty("PlaybackLatencyRpcCount", flags) != null);
+            Check("Diagnostics: SSSCore.LastAbortReason exists", coreType.GetProperty("LastAbortReason", flags) != null);
+
+            // 3. IwaSync LoadURL 直後 Pause 契約, YamaPlayer 1st-Load 修正, Editor 保護確認
+            string[] coreFiles = AssetDatabase.FindAssets("SSSCore t:MonoScript");
+            bool hasPauseAfterPlayUrl = false;
+            bool hasIwaErrorRetryHeadroom = false;
+            bool hasIwaOnVideoReadyGuard = false;
+            bool hasIwaClockTimeRestore = false;
+            bool hasYamaReadyTimeout25 = false;
+            bool hasYamaRetryableSuppress = false;
+            string coreSource = string.Empty;
+            foreach (string guid in coreFiles)
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guid);
+                if (!path.Contains("v3.0")) continue;
+                string src = File.ReadAllText(path);
+                coreSource = src;
+                int idxPlay = src.IndexOf("Iwasync_core.PlayURL(", StringComparison.Ordinal);
+                if (idxPlay >= 0)
+                {
+                    string tail = src.Substring(idxPlay, Math.Min(200, src.Length - idxPlay));
+                    hasPauseAfterPlayUrl = tail.Contains("Iwasync_core.Pause();");
+                }
+                hasIwaErrorRetryHeadroom = src.Contains("Iwasync_core.errorRetry > 0") && src.Contains("Time.time - _loadingStartTime + 6.5f < ReadyTimeout");
+                hasIwaOnVideoReadyGuard = src.Contains("if (IsUsingIwaSync())") && src.Contains("public override void OnVideoReady()");
+                hasIwaClockTimeRestore = src.Contains("Iwasync_core.clockTime = _stageStartServerTime;");
+                hasYamaReadyTimeout25 = src.Contains("float ReadyTimeout = 25.0f;");
+                hasYamaRetryableSuppress = src.Contains("videoError != VideoError.AccessDenied");
+            }
+            Check("IwaSync Contract: PlayURL() immediately followed by Pause()", hasPauseAfterPlayUrl);
+            Check("IwaSync 1st-Load Fix: errorRetry > 0 headroom check present", hasIwaErrorRetryHeadroom);
+            Check("IwaSync 1st-Load Fix: OnVideoReady() guarded for IwaSync", hasIwaOnVideoReadyGuard);
+            Check("IwaSync Clock Fix: clockTime restored on StageStart", hasIwaClockTimeRestore);
+            Check("YamaPlayer 1st-Load Fix: ReadyTimeout == 25.0f", hasYamaReadyTimeout25);
+            Check("YamaPlayer 1st-Load Fix: Retryable VideoError suppressed", hasYamaRetryableSuppress);
+
+            string editorDir = Path.GetFullPath("Assets/Appletea's Item/Stage Sync System/v3.0/Editor");
+            string editorSource = string.Empty;
+            if (Directory.Exists(editorDir))
+            {
+                StringBuilder edSb = new StringBuilder();
+                foreach (string path in Directory.GetFiles(editorDir, "*.cs", SearchOption.AllDirectories))
+                {
+                    edSb.AppendLine(File.ReadAllText(path));
+                }
+                editorSource = edSb.ToString();
+            }
+            Check("Editor Guard: BuildPipeline.isBuildingPlayer present", editorSource.Contains("BuildPipeline.isBuildingPlayer"));
+
+            // 4. 演者強制終了・ビーコン除外・トリガー状態判定・純粋数学ユニットテスト
+            BindingFlags staticFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+            Check("Performer Stop: SSSPerformerUIController.OnUnlockEmergencyStopToggleChanged exists",
+                typeof(SSSPerformerUIController).GetMethod("OnUnlockEmergencyStopToggleChanged", flags) != null);
+            Check("Performer Stop: SSSPerformerUIController.OnEmergencyStopClicked exists",
+                typeof(SSSPerformerUIController).GetMethod("OnEmergencyStopClicked", flags) != null);
+            Check("Beacon Exclusion: SSSCore.ResolveBeaconIndexPure exists",
+                coreType.GetMethod("ResolveBeaconIndexPure", flags) != null);
+
+            GameObject tempPerfGO = new GameObject("TempTest_SSSPerformerUI");
+            try
+            {
+                SSSPerformerUIController tempPerfUI = tempPerfGO.AddComponent<SSSPerformerUIController>();
+                int st = tempPerfUI.EvaluateTriggerStatusPure(true, false, 1, 1, 0.5f, true, false, false, false, false);
+                Check("Performer Trigger Status: Loading => 2 (WARNING)", st == 2, $"Got {st}");
+                st = tempPerfUI.EvaluateTriggerStatusPure(false, true, 1, 1, 0.5f, true, false, false, false, false);
+                Check("Performer Trigger Status: Playing => 2 (WARNING)", st == 2, $"Got {st}");
+                st = tempPerfUI.EvaluateTriggerStatusPure(false, false, 1, 0, 0f, false, false, false, false, false);
+                Check("Performer Trigger Status: Missing => 1 (MISSING)", st == 1, $"Got {st}");
+                st = tempPerfUI.EvaluateTriggerStatusPure(false, false, 1, 1, 0.5f, false, true, false, false, false);
+                Check("Performer Trigger Status: Cooldown => 1 (COOLDOWN)", st == 1, $"Got {st}");
+                st = tempPerfUI.EvaluateTriggerStatusPure(false, false, 1, 1, 0.5f, true, false, false, false, false);
+                Check("Performer Trigger Status: Ready => 0 (READY)", st == 0, $"Got {st}");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(tempPerfGO);
+            }
+
+            GameObject tempCoreGO = new GameObject("TempTest_SSSCore");
+            try
+            {
+                SSSCore tempCore = tempCoreGO.AddComponent<SSSCore>();
+                int[] players4 = { 1, 2, 3, 4 };
+                int[] perf2 = { 2 };
+                Check("Beacon Pure: Slot0=2 => P2 gets 0", tempCore.ResolveBeaconIndexPure(2, players4, perf2, 2, -1, -1) == 0);
+                Check("Beacon Pure: Slot0=2 => P1 gets 1", tempCore.ResolveBeaconIndexPure(1, players4, perf2, 2, -1, -1) == 1);
+                Check("Beacon Pure: Slot0=1 => P2 (Performer) excluded", tempCore.ResolveBeaconIndexPure(2, players4, perf2, 1, -1, -1) == 3);
+                Check("Beacon Pure: Slot0=1 => P3 gets 1", tempCore.ResolveBeaconIndexPure(3, players4, perf2, 1, -1, -1) == 1);
+
+                Check("Latency Pure Math: ComputeMedianFromBuffer odd", Mathf.Approximately(tempCore.ComputeMedianFromBuffer(new int[] { 30, 10, 20 }, 3), 20f));
+                Check("Latency Pure Math: ComputeMedianFromBuffer even", Mathf.Approximately(tempCore.ComputeMedianFromBuffer(new int[] { 40, 10, 30, 20 }, 4), 25f));
+                Check("Latency Pure Math: ComputeMedianFromBuffer empty", Mathf.Approximately(tempCore.ComputeMedianFromBuffer(new int[0], 0), -1f));
+
+                // 4a-2. 遅延最適化システム（ラップアラウンド・IQR・信頼度・デフォルトShadowモード）
+                Check("DelayOpt Math: ComputeServerDeltaMs normal", tempCore.ComputeServerDeltaMs(1500, 1000) == 500);
+                Check("DelayOpt Math: ComputeServerDeltaMs negative", tempCore.ComputeServerDeltaMs(1000, 1500) == -500);
+                Check("DelayOpt Math: ComputeServerDeltaMs wraparound +100", tempCore.ComputeServerDeltaMs(int.MinValue + 52, int.MaxValue - 47) == 100);
+                Check("DelayOpt Math: ComputeServerDeltaMs wraparound -100", tempCore.ComputeServerDeltaMs(int.MaxValue - 47, int.MinValue + 52) == -100);
+                Check("DelayOpt Math: ComputeIQRFromBuffer empty == 0", Mathf.Approximately(tempCore.ComputeIQRFromBuffer(new int[0], 0), 0f));
+                Check("DelayOpt Math: ComputeIQRFromBuffer single == 0", Mathf.Approximately(tempCore.ComputeIQRFromBuffer(new int[] { 42 }, 1), 0f));
+                Check("DelayOpt Math: ComputeIQRFromBuffer {10,20,30,40} == 20", Mathf.Approximately(tempCore.ComputeIQRFromBuffer(new int[] { 10, 20, 30, 40 }, 4), 20f));
+                Check("DelayOpt Math: ComputeIQRFromBuffer {5,10,15,20,25} == 15", Mathf.Approximately(tempCore.ComputeIQRFromBuffer(new int[] { 5, 10, 15, 20, 25 }, 5), 15f));
+                Check("DelayOpt Confidence: pass", tempCore.EvaluateMethodAConfidencePure(3, 3, 20f, 5000));
+                Check("DelayOpt Confidence: low samples fail", !tempCore.EvaluateMethodAConfidencePure(3, 2, 20f, 5000));
+                Check("DelayOpt Confidence: high IQR fail", !tempCore.EvaluateMethodAConfidencePure(3, 3, 80f, 5000));
+                Check("DelayOpt Confidence: stale age fail", !tempCore.EvaluateMethodAConfidencePure(3, 3, 20f, 70000));
+                Check("DelayOpt Default: DelayEstimatorMode == 0 (Shadow)", tempCore.DelayEstimatorMode == 0);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(tempCoreGO);
+            }
+
+            // 4b. YamaPlayer 待機判定・ビルド時ガード・RuntimeSuite ログ回帰テスト
+            Check("YamaPlayer Fix: SSSCore has no !IsVideoPlayerPlaying() guard on YamaPlayer",
+                !string.IsNullOrEmpty(coreSource) && !coreSource.Contains("IsUsingYamaPlayer() && !IsVideoPlayerPlaying()"));
+            Check("YamaPlayer Fix: SSSCore.IsVideoPlayerLoadedForStandby exists",
+                coreType.GetMethod("IsVideoPlayerLoadedForStandby", flags) != null);
+            Check("Build Fix: StageSyncBuildProcess guards IsProcessingSceneBuild during build",
+                !string.IsNullOrEmpty(editorSource) && editorSource.Contains("BuildPipeline.isBuildingPlayer"));
+
+            string runtimeSuitePath = Path.GetFullPath("Assets/Appletea's Item/Stage Sync System/Test/Runtime/SSSRuntimeVerificationSuite.cs");
+            string runtimeSuiteSource = File.Exists(runtimeSuitePath) ? File.ReadAllText(runtimeSuitePath) : string.Empty;
+            Check("Runtime Suite: SSSRuntimeVerificationSuite logs [SSS-RT] Ready in Start()",
+                runtimeSuiteSource.Contains("Debug.Log(\"[SSS-RT] Ready (Waiting for stage load...)\");"));
+
+            // 4c. ビルド時UI安全化・UnityVideoPlayerフォールバック・ランタイムURLオーバーライド回帰テスト
+            Check("Build UI Fix: DirectionListSync uses Prefab-safe SyncDirectionSW",
+                typeof(DirectionListSync).GetMethod("SyncDirectionSW", staticFlags) != null && !string.IsNullOrEmpty(editorSource) && editorSource.Contains("PrefabUtility.IsPartOfPrefabInstance"));
+            Check("UnityPlayer Fallback: SSSCore.NetFallbackToUnityVideoPlayer and NetRequestUnityVideoPlayerFallback exist",
+                coreType.GetMethod("NetFallbackToUnityVideoPlayer", flags) != null &&
+                coreType.GetMethod("NetRequestUnityVideoPlayerFallback", flags) != null);
+            Check("UnityPlayer Fallback: SSSCore switches both YamaPlayer UnityVideoPlayer and IwaSync _MODE_VIDEO",
+                !string.IsNullOrEmpty(coreSource) && coreSource.Contains("VideoPlayerType.UnityVideoPlayer") && coreSource.Contains("_MODE_VIDEO"));
+            Check("Runtime URL Override: SSSCore.GetEffectiveVideoUrl / SetOverrideVideoUrl / ClearOverrideVideoUrl exist",
+                coreType.GetMethod("GetEffectiveVideoUrl", flags) != null &&
+                coreType.GetMethod("SetOverrideVideoUrl", flags) != null &&
+                coreType.GetMethod("ClearOverrideVideoUrl", flags) != null);
+            Type uiType = typeof(SSSUIController);
+            Check("Runtime URL Override UI: SSSUIController.OnUrlOverrideInputEndEdit and OnVideoFallbackToggleChanged exist",
+                uiType.GetMethod("OnUrlOverrideInputEndEdit", flags) != null &&
+                uiType.GetMethod("OnVideoFallbackToggleChanged", flags) != null);
+
+            string uiPath = Path.GetFullPath("Assets/Appletea's Item/Stage Sync System/v3.0/Script/SSSUIController.cs");
+            string uiSource = File.Exists(uiPath) ? File.ReadAllText(uiPath) : string.Empty;
+            Check("UI Resilience: SerializedAssignUtility uses Reference-First ResolveRef",
+                typeof(SerializedAssignUtility).GetMethod("ResolveRef", staticFlags) != null &&
+                typeof(SerializedAssignUtility).GetMethod("ResolveDirectionSWRoot", staticFlags) != null);
+            Check("UI Rebuild Fix: SSSUIController defers ManualSortDrawer SetActive",
+                uiSource.Contains("ApplyPendingManualSortDrawerState"));
+            Check("URL Override UI: SSSUIController.OnUrlOverrideCloseClicked exists",
+                uiType.GetMethod("OnUrlOverrideCloseClicked", flags) != null);
+            Check("URL Override UI: SSSUIController displays active custom URL in InputField",
+                uiSource.Contains("GetEffectiveVideoUrl(_urlOverrideTargetIndex)"));
+            Check("Beacon Assignment UI: SSSUIController.OnDelayCalculationTabChanged exists",
+                uiType.GetMethod("OnDelayCalculationTabChanged", flags) != null);
+            Check("Beacon Assignment UI: HierarchyFindUtility.FindDescendantByName exists",
+                typeof(HierarchyFindUtility).GetMethod("FindDescendantByName", staticFlags) != null);
+
+            // 5. 双方向クロックスキュー相殺 & 三角測量数学テスト
+            int skewA = 120, skewB = -70, skewC = 10;
+            int trueA = 30, trueB = 50, trueC = 80;
+            int biAB = (((trueA + trueB) + (skewB - skewA)) + ((trueB + trueA) + (skewA - skewB))) / 2;
+            int biAC = (((trueA + trueC) + (skewC - skewA)) + ((trueC + trueA) + (skewA - skewC))) / 2;
+            int biBC = (((trueB + trueC) + (skewC - skewB)) + ((trueC + trueB) + (skewB - skewC))) / 2;
+            int estA = (biAB + biAC - biBC) / 2;
+            Check("Latency Math: Clock skew cancellation & triangulation exactness", estA == trueA, $"Expected {trueA}, got {estA}");
+
+            // 6. オープンシーン上の UI 結線確認
+            DirectionController dc = UnityEngine.Object.FindObjectOfType<DirectionController>(true);
+            if (dc != null)
+            {
+                SSSUIController ui = dc.GetComponentInChildren<SSSUIController>(true);
+                if (ui != null)
+                {
+                    SerializedObject uiSO = new SerializedObject(ui);
+                    Check("Scene UI Wiring: _playButton assigned", uiSO.FindProperty("_playButton")?.objectReferenceValue != null);
+                    Check("Scene UI Wiring: _stopButton assigned", uiSO.FindProperty("_stopButton")?.objectReferenceValue != null);
+                    SerializedProperty slotsProp = uiSO.FindProperty("_beaconSlotButtons");
+                    Check("Scene UI Wiring: _beaconSlotButtons size == 3", slotsProp != null && slotsProp.arraySize == 3);
+                }
+            }
+
+            Check("Observability: SSSCore.EnableStructuredLog property exists",
+                coreType.GetProperty("EnableStructuredLog", flags) != null);
+            Check("DelayOpt Contract: SSSCore uses NetworkCalling.CallingPlayer",
+                !string.IsNullOrEmpty(coreSource) && coreSource.Contains("NetworkCalling.CallingPlayer"));
+            Check("DelayOpt Contract: SSSCore cleans up player dictionaries on leave",
+                !string.IsNullOrEmpty(coreSource) && coreSource.Contains("RemovePlayerFromDelayDictionaries"));
+            Check("DelayOpt Contract: SSSCore uses wraparound-safe ComputeServerDeltaMs",
+                !string.IsNullOrEmpty(coreSource) && coreSource.Contains("ComputeServerDeltaMs"));
+
+            string monitorPath = Path.GetFullPath("Assets/Appletea's Item/Stage Sync System/Test/Runtime/SSSDelayDebugMonitor.cs");
+            string monitorSource = File.Exists(monitorPath) ? File.ReadAllText(monitorPath) : string.Empty;
+            Check("DelayOpt Monitor: Probes Stats.RoundTripTime / RoundTripVariance / FinalDelay / SimulationTime",
+                monitorSource.Contains("Stats.RoundTripTime") && monitorSource.Contains("Stats.RoundTripVariance") &&
+                monitorSource.Contains("Stats.FinalDelay") && monitorSource.Contains("Networking.SimulationTime"));
+            Check("DelayOpt Monitor: Emits [SSS-Delay] structured log and has no mid-stage Periodic_5.0s",
+                monitorSource.Contains("[SSS-Delay]") && !monitorSource.Contains("Periodic_5.0s"));
+
+            string simSmoke = DelaySimulation.RunSimulationReport(50);
+            Check("DelayOpt Simulator v2: Generates 4 profiles and 5 methods",
+                !string.IsNullOrEmpty(simSmoke) && simSmoke.Contains("FixedFallback") && simSmoke.Contains("MethodC") && simSmoke.Contains("60P"));
+
+            // 6b. Prefab シリアライズ互換スナップショット検証
+            GameObject mainPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Appletea's Item/Stage Sync System/v3.0/Stage Sync System.prefab");
+            Check("Serialization Snapshot: Stage Sync System.prefab loads", mainPrefab != null);
+            if (mainPrefab != null)
+            {
+                Check("Serialization Snapshot: DirectionController present", mainPrefab.GetComponentInChildren<DirectionController>(true) != null);
+                Check("Serialization Snapshot: SSSCore present", mainPrefab.GetComponentInChildren<SSSCore>(true) != null);
+                SSSUIController prefabUI = mainPrefab.GetComponentInChildren<SSSUIController>(true);
+                Check("Serialization Snapshot: SSSUIController present", prefabUI != null);
+                if (prefabUI != null)
+                {
+                    SerializedObject puiSO = new SerializedObject(prefabUI);
+                    SerializedProperty pSlots = puiSO.FindProperty("_beaconSlotButtons");
+                    Check("Serialization Snapshot: Prefab _beaconSlotButtons size == 3", pSlots != null && pSlots.arraySize == 3);
+                    Check("Serialization Snapshot: Prefab _playButton non-null", puiSO.FindProperty("_playButton")?.objectReferenceValue != null);
+                    Check("Serialization Snapshot: Prefab _stopButton non-null", puiSO.FindProperty("_stopButton")?.objectReferenceValue != null);
+                }
+                Check("Serialization Snapshot: SSSPerformerUIController present", mainPrefab.GetComponentInChildren<SSSPerformerUIController>(true) != null);
+                Check("Serialization Snapshot: SSSRuntimeManualSorter present", mainPrefab.GetComponentInChildren<SSSRuntimeManualSorter>(true) != null);
+                Check("Serialization Snapshot: SSSPerformerTrigger present", mainPrefab.GetComponentInChildren<SSSPerformerTrigger>(true) != null);
+                Check("Serialization Snapshot: SSSYamaBridge present", mainPrefab.GetComponentInChildren<SSSYamaBridge>(true) != null);
+                Check("Serialization Snapshot: SSSIwaSyncBridge present", mainPrefab.GetComponentInChildren<SSSIwaSyncBridge>(true) != null);
+            }
+
+            sb.AppendLine();
+            sb.AppendLine($"**Summary**: {passed} Passed, {failed} Failed.");
+            string report = sb.ToString();
+
+            if (failed > 0) Debug.LogError(report);
+            else Debug.Log(report);
+
+            SSSReportWindow.ShowReport("Automated Verification Report", report);
+        }
+    }
+}

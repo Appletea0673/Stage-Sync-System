@@ -123,17 +123,18 @@ v2.0.1 では動画の読み込みと再生開始を明確に分離していま�
 
 ---
 
-## 1.2 Editor スクリプト分割構成と検証ツール (`v2.0.1/Editor/`・`tools/`)
+## 1.2 Editor スクリプト分割構成と検証ツール (`v3.0/Editor/`・`Test/`・`tools/`)
 
-- **Editor スクリプト（4 ファイル分割 + 保守ツール）**:
-  - `StageSyncSystem_Editor.cs`: コア Inspector・システム検出・共通ヘルパー
-  - `SSSEditor_DirectionSync.cs`: `DirectionObject` スキャン・配列同期・UI テンプレート複製
-  - `SSSEditor_UIBinding.cs`: `SSSUIController` / `SSSPerformerUIController` への UI 自動結線
-  - `SSSEditor_BuildPipeline.cs`: `IVRCSDKBuildRequestedCallback` / `IPreprocessBuildWithReport`（ビルド時非破壊検証）
-  - `SSSEditor_AssetHealthMaintenance.cs`: `Tools > Stage Sync System > Maintenance` 配下の Prefab/Scene 健全性チェック・修復メニュー
-  - `SSSAutomatedTestRunner.cs`: `Tools > Stage Sync System > Run Automated Verification Tests`（単体・契約・Prefab 検証）
+- **利用者向け・ビルド・基盤 (`v3.0/Editor/`)**:
+  - `Setup/`: `DirectionControllerEditor.cs`, `DirectionListSync.cs`, `UiWiring.cs`, `PerformerPortableUiWiring.cs`, `ManualSortWiring.cs`, `VideoPlayerDefineManager.cs`, `RebindMenu.cs`
+  - `Build/`: `StageSyncBuildProcess.cs` (`IProcessSceneWithReport`, `callbackOrder => -20`)
+  - `Shared/`: `HierarchyFindUtility.cs`, `SerializedAssignUtility.cs`, `UiEventWiringUtility.cs`, `ProgramAssetUtility.cs`
+  - `Maintenance/`: `AssetHealthMaintenance.cs`, `VrcSdkUploadRecovery.cs`
+- **開発者向けテスト・測定 (`Test/` — 配布パッケージから除外可能)**:
+  - `Test/Editor/`: `AutomatedVerificationTests.cs`, `DelaySimulation.cs`, `ReportWindow.cs`, `TestCanvasSetupUtility.cs`, `RuntimeVerificationSetup.cs`, `DelayMeasurementSetup.cs`
+  - `Test/Runtime/`: `SSSDelayDebugMonitor.cs/.asset`, `SSSRuntimeVerificationSuite.cs/.asset`
 - **検証スクリプト (`tools/`)**:
-  - `tools/verify_unity_compile.ps1`: Runtime / Editor Roslyn コンパイル、4-define マトリクス、UdonSharp 静的規約、Editor 非破壊規約の計 13 項目を検証します。
+  - `tools/verify_unity_compile.ps1`: Runtime / Editor Roslyn コンパイル、4-define マトリクス、UdonSharp 静的規約、Editor 非破壊規約、配布境界分離の計 14 項目を検証します。
 
 ---
 

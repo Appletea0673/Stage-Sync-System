@@ -1,0 +1,109 @@
+using System;
+using System.IO;
+using UdonSharp;
+using UdonSharpEditor;
+using UnityEditor;
+using UnityEngine;
+
+namespace AppleteaSystems.StageSyncSystem
+{
+    /// <summary>
+    /// UdonSharpProgramAsset の存在・コンパイル状態確認、および手動修復メニュー用ユーティリティ。
+    /// 通常時は読み取り専用でチェックのみ行い、ロード時の自動 .asset 生成は行わない。
+    /// </summary>
+    public static class ProgramAssetUtility
+    {
+        public static bool IsProgramAssetReady(Type scriptType, string scriptName, bool logErrorIfMissing = true)
+        {
+            if (scriptType == null) return false;
+
+            UdonSharpProgramAsset programAsset = UdonSharpEditorUtility.GetUdonSharpProgramAsset(scriptType);
+            if (programAsset == null)
+            {
+                if (logErrorIfMissing)
+                {
+                    Debug.LogError(
+                        $"[Stage Sync System] '{scriptName}' の UdonSharpProgramAsset (.asset) が見つかりません。" +
+                        "「Tools > Stage Sync System > Maintenance > Repair Missing UdonSharp Program Assets」を実行してください。"
+                    );
+                }
+                return false;
+            }
+
+            if (UdonSharpProgramAsset.AnyUdonSharpScriptHasError())
+            {
+                return false;
+            }
+
+            if (programAsset.ScriptVersion < UdonSharpProgramVersion.CurrentVersion ||
+                programAsset.CompiledVersion < UdonSharpProgramVersion.CurrentVersion)
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        public static bool ArePerformerProgramAssetsReady(bool logErrorIfMissing = true)
+        {
+            bool allReady = true;
+            allReady &= IsProgramAssetReady(typeof(SSSPerformerUIController), "SSSPerformerUIController", logErrorIfMissing);
+            allReady &= IsProgramAssetReady(typeof(SSSPerformerTrigger), "SSSPerformerTrigger", logErrorIfMissing);
+            allReady &= IsProgramAssetReady(typeof(SSSPerformerProximityChecker), "SSSPerformerProximityChecker", logErrorIfMissing);
+            allReady &= IsProgramAssetReady(typeof(SSSManualSortItem), "SSSManualSortItem", logErrorIfMissing);
+            allReady &= IsProgramAssetReady(typeof(SSSRuntimeManualSorter), "SSSRuntimeManualSorter", logErrorIfMissing);
+            return allReady;
+        }
+
+        public static int RepairMissingProgramAssets()
+        {
+            string[] guids = AssetDatabase.FindAssets("t:MonoScript", new[] { "Assets/Appletea's Item/Stage Sync System" });
+            int createdCount = 0;
+            bool needsCompile = false;
+
+            foreach (string guid in guids)
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guid);
+                MonoScript ms = AssetDatabase.LoadAssetAtPath<MonoScript>(path);
+                if (ms == null) continue;
+
+                Type cls = ms.GetClass();
+                if (cls == null || !cls.IsSubclassOf(typeof(UdonSharpBehaviour)) || cls.IsAbstract) continue;
+
+                UdonSharpProgramAsset existing = UdonSharpEditorUtility.GetUdonSharpProgramAsset(cls);
+                if (existing == null)
+                {
+                    string assetPath = Path.ChangeExtension(path, ".asset");
+                    existing = AssetDatabase.LoadAssetAtPath<UdonSharpProgramAsset>(assetPath);
+                    if (existing == null)
+                    {
+                        existing = ScriptableObject.CreateInstance<UdonSharpProgramAsset>();
+                        existing.sourceCsScript = ms;
+                        AssetDatabase.CreateAsset(existing, assetPath);
+                        createdCount++;
+                        needsCompile = true;
+                    }
+                }
+
+                if (existing != null &&
+                    (existing.ScriptVersion < UdonSharpProgramVersion.CurrentVersion ||
+                     existing.CompiledVersion < UdonSharpProgramVersion.CurrentVersion))
+                {
+                    needsCompile = true;
+                }
+            }
+
+            if (createdCount > 0)
+            {
+                AssetDatabase.SaveAssets();
+            }
+
+            if (needsCompile)
+            {
+                UdonSharpProgramAsset.CompileAllCsPrograms(true);
+            }
+
+            return createdCount;
+        }
+    }
+}
