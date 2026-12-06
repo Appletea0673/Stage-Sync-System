@@ -215,9 +215,6 @@ namespace AppleteaSystems.StageSyncSystem
         Text _urlOverrideStatusBadgeText;
 
         [SerializeField]
-        Image _urlOverrideStatusBadgeBg;
-
-        [SerializeField]
         Text[] _beaconSlotValueTexts;
 
         [SerializeField]
@@ -337,6 +334,11 @@ namespace AppleteaSystems.StageSyncSystem
         int[] _cachedPlayerIds = new int[0];
         string[] _cachedPlayerNames = new string[0];
         Color _fallbackDefaultTextColor = new Color(0.3019608f, 0.3019608f, 0.3019608f, 1f);
+        Color _colorAccentPurple = new Color(0.31764707f, 0.1882353f, 0.81960785f, 1f);
+        Color _colorReadyGreen = new Color(0.180f, 0.620f, 0.357f, 1f);
+        Color _colorPartialOrange = new Color(0.9019608f, 0.49411765f, 0.13333334f, 1f);
+        Color _colorErrorRed = new Color(0.90588236f, 0.29803923f, 0.23529412f, 1f);
+        Color _colorDisabledGray = new Color(0.302f, 0.302f, 0.302f, 0.65f);
         int[] _currentSortedIndices;
         int[] _manualOrderIndices;
         int[] _manualOrderBuffer;
@@ -373,9 +375,9 @@ namespace AppleteaSystems.StageSyncSystem
         public bool HasPerformerInStatus => _syncedPerformerStatus != PERFORMER_STATUS_NONE;
         public bool IsPerformerReadyInStatus => _syncedPerformerStatus == PERFORMER_STATUS_LOADED;
         public bool IsPerformerErrorInStatus => _syncedPerformerStatus == PERFORMER_STATUS_ERROR;
-        public Color StatusBelowThresholdColor => ParseHexColor(_loadedBelowThresholdColorCode, new Color(0.90588236f, 0.29803923f, 0.23529412f, 1f));
-        public Color StatusPartialColor => ParseHexColor(_loadedPartialColorCode, new Color(0.9019608f, 0.49411765f, 0.13333334f, 1f));
-        public Color StatusReadyColor => new Color(0.180f, 0.620f, 0.357f, 1f);
+        public Color StatusBelowThresholdColor => ParseHexColor(_loadedBelowThresholdColorCode, _colorErrorRed);
+        public Color StatusPartialColor => ParseHexColor(_loadedPartialColorCode, _colorPartialOrange);
+        public Color StatusReadyColor => _colorReadyGreen;
         public bool IgnoreThresholdError => _syncedIgnoreThreshold;
         public bool IgnorePerformerError => _syncedIgnorePerformerError;
         public bool ForceLaunchAlways => _syncedForceLaunchAlways;
@@ -1633,15 +1635,15 @@ namespace AppleteaSystems.StageSyncSystem
                 {
                     if (isLoadedStandby)
                     {
-                        playImg.color = new Color(0.180f, 0.620f, 0.357f, 1f); // #2E9E5B
+                        playImg.color = _colorReadyGreen;
                     }
                     else if (isWaiting)
                     {
-                        playImg.color = new Color(0.902f, 0.494f, 0.133f, 1f); // #E67E22
+                        playImg.color = _colorPartialOrange;
                     }
                     else
                     {
-                        playImg.color = new Color(0.302f, 0.302f, 0.302f, 0.65f);
+                        playImg.color = _colorDisabledGray;
                     }
                 }
             }
@@ -1662,7 +1664,7 @@ namespace AppleteaSystems.StageSyncSystem
                 {
                     stopImg.color = stopEnabled
                         ? new Color(0.851f, 0.267f, 0.267f, 1f) // #D94444
-                        : new Color(0.302f, 0.302f, 0.302f, 0.65f);
+                        : _colorDisabledGray;
                 }
             }
 
@@ -1951,7 +1953,7 @@ namespace AppleteaSystems.StageSyncSystem
                 if (_beaconSlotBgImages != null && s < _beaconSlotBgImages.Length && _beaconSlotBgImages[s] != null)
                 {
                     _beaconSlotBgImages[s].color = (_selectedBeaconSlot == s)
-                        ? new Color(0.31764707f, 0.1882353f, 0.81960785f, 1f)
+                        ? _colorAccentPurple
                         : new Color(0.24f, 0.24f, 0.27f, 1f);
                 }
                 if (_beaconSlotButtons != null && s < _beaconSlotButtons.Length && _beaconSlotButtons[s] != null)

@@ -3460,18 +3460,6 @@ namespace AppleteaSystems.StageSyncSystem
             currentDir.playableDirector.time = GetTargetStageVideoTime();
         }
 
-        private void SyncTimelineToVideoNow()
-        {
-            if (!_isStagePlaying || _playingObjectIndex < 0 || _playingObjectIndex >= _directions.Length) return;
-            DirectionObject currentDir = _directions[_playingObjectIndex];
-            if (currentDir == null || !currentDir.gameObject.activeSelf) return;
-
-            if (IsVideoPlayerPlaying() && !IsVideoPlayerPaused())
-            {
-                currentDir.playableDirector.time = _stageStartServerTime != 0 ? GetTargetStageVideoTime() : GetCurrentVideoTime();
-            }
-        }
-
         private void StopVideoOnPlayer()
         {
             _isInternalVideoStop = true;

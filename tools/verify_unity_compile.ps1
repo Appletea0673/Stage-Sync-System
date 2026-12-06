@@ -186,12 +186,13 @@ try {
     Record-Check -Name "Layer 2d: SSSCore.cs has zero Update/LateUpdate/FixedUpdate" -Condition (-not $hasUpdate)
     Record-Check -Name "Layer 2e: SSSCore.cs has zero accidental YamaPlayer !IsVideoPlayerPlaying() guard" -Condition (-not $hasYamaPlayingGuard)
 
-    $editorPath = Join-Path $sssRoot "v2.0.1\Editor\StageSyncSystem_Editor.cs"
-    $editorContent = Get-Content $editorPath -Raw
+    $editorDir = Join-Path $sssRoot "v2.0.1\Editor"
+    $editorFiles = Get-ChildItem -Path $editorDir -Filter "*.cs" | Where-Object { $_.Name -ne "SSSAutomatedTestRunner.cs" }
+    $editorContent = ($editorFiles | ForEach-Object { Get-Content $_.FullName -Raw }) -join "`n"
     $hasBuildGuard = $editorContent -match "BuildPipeline\.isBuildingPlayer"
     $hasForbiddenUiGen = ($editorContent -match "CreateUIElement\(") -or ($editorContent -match "BuildPerformerCanvasHierarchy\(") -or ($editorContent -match "SaveOpenScenes\(")
-    Record-Check -Name "Layer 2f: StageSyncSystem_Editor.cs guards build-time AddUdonSharpComponent" -Condition $hasBuildGuard
-    Record-Check -Name "Layer 2g: StageSyncSystem_Editor.cs keeps non-destructive UI policy" -Condition (-not $hasForbiddenUiGen)
+    Record-Check -Name "Layer 2f: Editor scripts guard build-time AddUdonSharpComponent" -Condition $hasBuildGuard
+    Record-Check -Name "Layer 2g: Editor scripts keep non-destructive UI policy" -Condition (-not $hasForbiddenUiGen)
 
     Write-Host ""
     Write-Host "Summary: $passed Passed, $failed Failed." -ForegroundColor Cyan

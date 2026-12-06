@@ -15,6 +15,8 @@ namespace AppleteaSystems.StageSyncSystem
     {
         private const string _roundedSpriteGuid = "9af44d402feae2245837a6dbcfd10ab2"; // UI_Splite.png
         private const string _roundedSpriteFallbackPath = "Assets/Appletea's Item/Stage Sync System/v2.0.1/Texture/UI_Splite.png";
+        private static readonly Color _accentPurple = new Color(0.31764707f, 0.1882353f, 0.81960785f, 1f);
+        private static readonly Color _dangerRed = new Color(0.90588236f, 0.29803923f, 0.23529412f, 1f);
 
         [MenuItem("Tools/Stage Sync System/Add Minimal URL Override & Fallback UI (Opt-In)")]
         public static void AddMinimalUrlOverrideAndFallbackUI()
@@ -51,7 +53,7 @@ namespace AppleteaSystems.StageSyncSystem
                     playbackControls,
                     "URL",
                     new Vector2(120f, 56f),
-                    new Color(0.31764707f, 0.1882353f, 0.81960785f, 1f),
+                    _accentPurple,
                     Color.white,
                     24,
                     defaultFont,
@@ -138,7 +140,6 @@ namespace AppleteaSystems.StageSyncSystem
                 ClearProp(uiSO, "_urlOverrideResetButton");
                 ClearProp(uiSO, "_urlOverrideCloseButton");
                 ClearProp(uiSO, "_urlOverrideStatusBadgeText");
-                ClearProp(uiSO, "_urlOverrideStatusBadgeBg");
                 uiSO.ApplyModifiedPropertiesWithoutUndo();
 
                 GameObject newBar = BuildStyledUrlOverrideBar(parentTransform, GetRoundedSprite(), GetDefaultFont());
@@ -270,7 +271,7 @@ namespace AppleteaSystems.StageSyncSystem
                 inputRowGO.transform,
                 "Reset",
                 new Vector2(140f, 74f),
-                new Color(0.90588236f, 0.29803923f, 0.23529412f, 1f),
+                _dangerRed,
                 Color.white,
                 24,
                 font,

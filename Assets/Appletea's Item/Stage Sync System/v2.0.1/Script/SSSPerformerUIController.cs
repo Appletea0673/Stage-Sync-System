@@ -955,21 +955,21 @@ namespace AppleteaSystems.StageSyncSystem
             {
                 targetColor = _mainUIController != null
                     ? _mainUIController.StatusBelowThresholdColor
-                    : new Color(0.90588236f, 0.29803923f, 0.23529412f, 1f);
+                    : _colorErrorRed;
                 emitGlow = true;
             }
             else if (state == TRIGGER_STATE_ORANGE)
             {
                 targetColor = _mainUIController != null
                     ? _mainUIController.StatusPartialColor
-                    : new Color(0.9019608f, 0.49411765f, 0.13333334f, 1f);
+                    : _colorPartialOrange;
                 emitGlow = true;
             }
             else if (state == TRIGGER_STATE_GREEN)
             {
                 targetColor = _mainUIController != null
                     ? _mainUIController.StatusReadyColor
-                    : new Color(0.180f, 0.620f, 0.357f, 1f);
+                    : _colorReadyGreen;
                 emitGlow = true;
             }
 
@@ -1594,6 +1594,10 @@ namespace AppleteaSystems.StageSyncSystem
         #endregion
 
         #region Helpers
+
+        Color _colorErrorRed = new Color(0.90588236f, 0.29803923f, 0.23529412f, 1f);
+        Color _colorPartialOrange = new Color(0.9019608f, 0.49411765f, 0.13333334f, 1f);
+        Color _colorReadyGreen = new Color(0.180f, 0.620f, 0.357f, 1f);
 
         private string FormatTimeMinSec(float seconds)
         {

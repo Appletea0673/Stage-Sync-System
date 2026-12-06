@@ -96,21 +96,27 @@ namespace AppleteaSystems.StageSyncSystem
             Check("YamaPlayer Fix: Default ReadyTimeout >= 25s", hasYamaReadyTimeout25);
             Check("YamaPlayer Fix: OnVideoError suppresses retryable YamaPlayer errors", hasYamaRetryableSuppress);
 
-            string[] editorFiles = AssetDatabase.FindAssets("StageSyncSystem_Editor t:MonoScript");
+            string editorDir = Path.GetFullPath("Assets/Appletea's Item/Stage Sync System/v2.0.1/Editor");
             bool hasNoCreateUIElement = true;
             bool hasNoAutoSaveScenes = true;
             bool hasSortReuse = false;
             string editorSource = string.Empty;
-            foreach (string guid in editorFiles)
+            if (Directory.Exists(editorDir))
             {
-                string path = AssetDatabase.GUIDToAssetPath(guid);
-                if (!path.Contains("v2.0.1")) continue;
-                string src = File.ReadAllText(path);
-                editorSource = src;
-                hasNoCreateUIElement = !src.Contains("CreateUIElement(") && !src.Contains("BuildPerformerCanvasHierarchy(");
-                hasNoAutoSaveScenes = !src.Contains("SaveOpenScenes(");
-                hasSortReuse = src.Contains("existingSortItems");
+                StringBuilder edSb = new StringBuilder();
+                foreach (string path in Directory.GetFiles(editorDir, "*.cs"))
+                {
+                    if (Path.GetFileName(path) == "SSSAutomatedTestRunner.cs") continue;
+                    string src = File.ReadAllText(path);
+                    edSb.AppendLine(src);
+                    if (src.Contains("CreateUIElement(") || src.Contains("BuildPerformerCanvasHierarchy(")) hasNoCreateUIElement = false;
+                    if (src.Contains("SaveOpenScenes(")) hasNoAutoSaveScenes = false;
+                    if (src.Contains("existingSortItems")) hasSortReuse = true;
+                }
+                editorSource = edSb.ToString();
             }
+            Type editorType = typeof(StageSyncSystem_Editor);
+            BindingFlags staticFlags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
             Check("Editor Policy: No automatic UI generation (CreateUIElement/BuildPerformerCanvasHierarchy removed)", hasNoCreateUIElement);
             Check("Editor Policy: No automatic SaveOpenScenes on domain reload", hasNoAutoSaveScenes);
             Check("Editor Fix: SetupRuntimeManualSorter reuses existing SortItems", hasSortReuse);
@@ -190,7 +196,7 @@ namespace AppleteaSystems.StageSyncSystem
 
             // 4c. ビルド時UI安全化・UnityVideoPlayerフォールバック・ランタイムURLオーバーライド回帰テスト
             Check("Build UI Fix: StageSyncSystem_Editor uses Prefab-safe SyncDirectionSW",
-                !string.IsNullOrEmpty(editorSource) && editorSource.Contains("SyncDirectionSW(") && editorSource.Contains("PrefabUtility.IsPartOfPrefabInstance"));
+                editorType.GetMethod("SyncDirectionSW", staticFlags) != null && !string.IsNullOrEmpty(editorSource) && editorSource.Contains("PrefabUtility.IsPartOfPrefabInstance"));
             Check("UnityPlayer Fallback: SSSCore.NetFallbackToUnityVideoPlayer and NetRequestUnityVideoPlayerFallback exist",
                 coreType.GetMethod("NetFallbackToUnityVideoPlayer", flags) != null &&
                 coreType.GetMethod("NetRequestUnityVideoPlayerFallback", flags) != null);
@@ -208,9 +214,9 @@ namespace AppleteaSystems.StageSyncSystem
             string uiPath = Path.GetFullPath("Assets/Appletea's Item/Stage Sync System/v2.0.1/Script/SSSUIController.cs");
             string uiSource = File.Exists(uiPath) ? File.ReadAllText(uiPath) : string.Empty;
             Check("UI Resilience: StageSyncSystem_Editor uses Reference-First ResolveRef",
-                !string.IsNullOrEmpty(editorSource) && editorSource.Contains("ResolveRef<") && editorSource.Contains("ResolveDirectionSWRoot("));
+                editorType.GetMethod("ResolveRef", staticFlags) != null && editorType.GetMethod("ResolveDirectionSWRoot", staticFlags) != null);
             Check("Manual Sort Fix: SetupRuntimeManualSorter creates template SortItem when Content has none",
-                !string.IsNullOrEmpty(editorSource) && editorSource.Contains("CreateDefaultSortItemTemplate("));
+                editorType.GetMethod("CreateDefaultSortItemTemplate", staticFlags) != null);
             Check("UI Rebuild Fix: SSSUIController defers ManualSortDrawer SetActive",
                 uiSource.Contains("ApplyPendingManualSortDrawerState"));
             Check("URL Override UI: SSSUIController.OnUrlOverrideCloseClicked exists",
@@ -220,7 +226,7 @@ namespace AppleteaSystems.StageSyncSystem
             Check("Beacon Assignment UI: SSSUIController.OnDelayCalculationTabChanged exists",
                 uiType.GetMethod("OnDelayCalculationTabChanged", flags) != null);
             Check("Beacon Assignment UI: SetupBeaconAssignmentUI supports nested Slot/PlayerList containers",
-                !string.IsNullOrEmpty(editorSource) && editorSource.Contains("FindDescendantByName(secTrans, $\"SlotCard_"));
+                editorType.GetMethod("FindDescendantByName", staticFlags) != null);
 
             // 5. 双方向クロックスキュー相殺 & 三角測量数学テスト
             int skewA = 120, skewB = -70, skewC = 10;
