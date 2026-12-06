@@ -69,25 +69,52 @@ try {
     $editorRsp = Join-Path $dagDir.FullName "Assembly-CSharp-Editor.rsp"
     $editorRsp2 = Join-Path $dagDir.FullName "Assembly-CSharp-Editor.rsp2"
 
+    $sssRoot = Join-Path $repoRoot "Assets\Appletea's Item\Stage Sync System"
+
+    function Get-SanitizedRspLines {
+        param(
+            [string]$BaseRspPath,
+            [bool]$IsEditorRsp,
+            [string]$RuntimeRefOverride = ""
+        )
+        $lines = Get-Content $BaseRspPath | ForEach-Object {
+            if (-not [string]::IsNullOrEmpty($RuntimeRefOverride) -and $_ -match '^-r:".*Assembly-CSharp\.ref\.dll"$') {
+                "-r:`"$RuntimeRefOverride`""
+            } else {
+                $_
+            }
+        }
+        $existingText = $lines -join "`n"
+        $extraLines = @()
+        Get-ChildItem -Path $sssRoot -Recurse -Filter "*.cs" | ForEach-Object {
+            $isEdFile = $_.FullName -match "\\Editor\\"
+            if ($isEdFile -eq $IsEditorRsp) {
+                $relPath = $_.FullName.Substring($repoRoot.Length + 1).Replace('\', '/')
+                if ($existingText -notmatch [regex]::Escape($relPath)) {
+                    $extraLines += "`"$relPath`""
+                }
+            }
+        }
+        return @($lines) + $extraLines
+    }
+
     # --- Layer 1: Exact Unity Roslyn C# Compilation ---
     $rtOut = Join-Path $tmpDir "Assembly-CSharp.dll"
     $rtRef = Join-Path $tmpDir "Assembly-CSharp.ref.dll"
     $rtPdb = Join-Path $tmpDir "Assembly-CSharp.pdb"
 
-    $rtArgs = @("exec", $cscDll, "/nostdlib", "/noconfig", "@$runtimeRsp", "@$runtimeRsp2", "/out:$rtOut", "/refout:$rtRef", "/pdb:$rtPdb")
+    $rtRspTmp = Join-Path $tmpDir "Assembly-CSharp.sanitized.rsp"
+    $baseRtLines = Get-SanitizedRspLines -BaseRspPath $runtimeRsp -IsEditorRsp $false
+    $baseRtLines | Set-Content -Path $rtRspTmp -Encoding UTF8
+
+    $rtArgs = @("exec", $cscDll, "/nostdlib", "/noconfig", "@$rtRspTmp", "@$runtimeRsp2", "/out:$rtOut", "/refout:$rtRef", "/pdb:$rtPdb")
     $rtOutput = & $dotnetExe @rtArgs 2>&1
     $rtErrors = $rtOutput | Where-Object { $_ -match ": error CS\d+:" }
     Record-Check -Name "Layer 1a: Assembly-CSharp.dll (Runtime) Roslyn compile" -Condition ($LASTEXITCODE -eq 0) -Detail ($rtErrors -join "`n       ")
 
     # Compile Assembly-CSharp-Editor against our freshly built Assembly-CSharp.ref.dll
     $edRspTmp = Join-Path $tmpDir "Assembly-CSharp-Editor.sanitized.rsp"
-    $edRspLines = Get-Content $editorRsp | ForEach-Object {
-        if ($_ -match '^-r:".*Assembly-CSharp\.ref\.dll"$') {
-            "-r:`"$rtRef`""
-        } else {
-            $_
-        }
-    }
+    $edRspLines = Get-SanitizedRspLines -BaseRspPath $editorRsp -IsEditorRsp $true -RuntimeRefOverride $rtRef
     $edRspLines | Set-Content -Path $edRspTmp -Encoding UTF8
 
     $edOut = Join-Path $tmpDir "Assembly-CSharp-Editor.dll"
@@ -107,7 +134,6 @@ try {
             @{ Name = "YAMA=OFF, IWA=ON "; Yama = $false; Iwa = $true  },
             @{ Name = "YAMA=OFF, IWA=OFF"; Yama = $false; Iwa = $false }
         )
-        $baseRtLines = Get-Content $runtimeRsp
         foreach ($c in $combos) {
             $tag = ($c.Name -replace "[^A-Za-z0-9]", "_")
             $mRsp = Join-Path $tmpDir "rt_$tag.rsp"
@@ -129,7 +155,6 @@ try {
     }
 
     # --- Layer 2: UdonSharp & Project Static Guardrails ---
-    $sssRoot = Join-Path $repoRoot "Assets\Appletea's Item\Stage Sync System"
     $missingAssets = @()
     $linqHits = @()
     $tryCatchHits = @()

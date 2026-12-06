@@ -63,6 +63,9 @@ namespace AppleteaSystems.StageSyncSystem
 
         bool isFoldout = true;
         bool isManualParamsFoldout = true;
+
+        internal static bool IsProcessingSceneBuild { get; set; }
+        private static bool IsBuildTime => IsProcessingSceneBuild || BuildPipeline.isBuildingPlayer;
         int _pendingMoveFrom = -1;
         int _pendingMoveTo = -1;
 
@@ -403,7 +406,7 @@ namespace AppleteaSystems.StageSyncSystem
             }
 
             List<GameObject> directionSWList = new List<GameObject>();
-            Transform directorSWRoot = dirController.transform.Find(_directionSWRootPath);
+            Transform directorSWRoot = ResolveDirectionSWRoot(dirController.transform, uiControllerSO, _directionSWRootPath);
             if (directorSWRoot != null)
             {
                 if (uiController != null)
@@ -420,18 +423,16 @@ namespace AppleteaSystems.StageSyncSystem
                     }
                 }
 
-                DeleteDirectionSW(directorSWRoot, _directionSW_BaseName);
-                directionSWList = GenerateDirectionSW(directorSWRoot, _directionSW_BaseName, directionList);
+                directionSWList = SyncDirectionSW(directorSWRoot, _directionSW_BaseName, directionList);
+                SettingDirection_UIController(uiControllerSO, directionSWList);
             }
-
-            SettingDirection_UIController(uiControllerSO, directionSWList);
 
             // ランタイム手動並び替えドロワー (ManualSortDrawer) の構築とアイテム生成・結線
             SetupRuntimeManualSorter(dirController, sssCore, uiController, uiControllerSO, directionList);
 
             // 演者用操作端末 (Performer Portable UI) 側の演出予約ボタン群も同期生成・結線
             List<GameObject> performerSWList = new List<GameObject>();
-            Transform performerSWRoot = dirController.transform.Find(_performerSWRootPath);
+            Transform performerSWRoot = ResolveDirectionSWRoot(dirController.transform, performerUIControllerSO, _performerSWRootPath);
             if (performerSWRoot != null)
             {
                 if (performerUIController != null)
@@ -448,11 +449,9 @@ namespace AppleteaSystems.StageSyncSystem
                     }
                 }
 
-                DeleteDirectionSW(performerSWRoot, _directionSW_BaseName);
-                performerSWList = GenerateDirectionSW(performerSWRoot, _directionSW_BaseName, directionList);
+                performerSWList = SyncDirectionSW(performerSWRoot, _directionSW_BaseName, directionList);
+                SettingDirection_UIController(performerUIControllerSO, performerSWList);
             }
-
-            SettingDirection_UIController(performerUIControllerSO, performerSWList);
             SettingDirection_Core(sssCoreSO, directionList);
 
             UdonSharpEditorUtility.CopyProxyToUdon(dirController);
@@ -506,7 +505,7 @@ namespace AppleteaSystems.StageSyncSystem
 
             Transform bridgeTransform = sssCore.transform.Find(_bridgeObjectName);
             GameObject bridgeGO = bridgeTransform != null ? bridgeTransform.gameObject : null;
-            if (bridgeGO == null && !BuildPipeline.isBuildingPlayer)
+            if (bridgeGO == null && !IsBuildTime)
             {
                 bridgeGO = new GameObject(_bridgeObjectName);
                 bridgeGO.transform.SetParent(sssCore.transform, false);
@@ -517,12 +516,12 @@ namespace AppleteaSystems.StageSyncSystem
 #if SSS_YAMAPLAYER
             if (yamaBridge == null && yamaController != null && UdonSharpEditorUtility.GetUdonSharpProgramAsset(typeof(SSSYamaBridge)) != null)
             {
-                if (!BuildPipeline.isBuildingPlayer && bridgeGO != null)
+                if (!IsBuildTime && bridgeGO != null)
                 {
                     yamaBridge = bridgeGO.AddUdonSharpComponent<SSSYamaBridge>();
                     UdonSharpEditorUtility.GetBackingUdonBehaviour(yamaBridge).SyncMethod = Networking.SyncType.None;
                 }
-                else if (BuildPipeline.isBuildingPlayer)
+                else if (IsBuildTime)
                 {
                     Debug.LogWarning("[Stage Sync System] SSSYamaBridge が未設定です。ビルド前に Edit モードで StageSyncSystem を選択して初期化してください。", sssCore);
                 }
@@ -544,12 +543,12 @@ namespace AppleteaSystems.StageSyncSystem
 #if SSS_IWASYNC
             if (iwaBridge == null && iwasyncCore != null && UdonSharpEditorUtility.GetUdonSharpProgramAsset(typeof(SSSIwaSyncBridge)) != null)
             {
-                if (!BuildPipeline.isBuildingPlayer && bridgeGO != null)
+                if (!IsBuildTime && bridgeGO != null)
                 {
                     iwaBridge = bridgeGO.AddUdonSharpComponent<SSSIwaSyncBridge>();
                     UdonSharpEditorUtility.GetBackingUdonBehaviour(iwaBridge).SyncMethod = Networking.SyncType.None;
                 }
-                else if (BuildPipeline.isBuildingPlayer)
+                else if (IsBuildTime)
                 {
                     Debug.LogWarning("[Stage Sync System] SSSIwaSyncBridge が未設定です。ビルド前に Edit モードで StageSyncSystem を選択して初期化してください。", sssCore);
                 }
@@ -588,7 +587,7 @@ namespace AppleteaSystems.StageSyncSystem
             if (dirController == null || EditorUtility.IsPersistent(dirController.gameObject)) return;
 
             uiController = dirController.GetComponentInChildren<SSSUIController>(true);
-            if (uiController == null && !BuildPipeline.isBuildingPlayer && UdonSharpEditorUtility.GetUdonSharpProgramAsset(typeof(SSSUIController)) != null)
+            if (uiController == null && !IsBuildTime && UdonSharpEditorUtility.GetUdonSharpProgramAsset(typeof(SSSUIController)) != null)
             {
                 Transform uiTransform = dirController.transform.Find(_uiObjectName);
                 GameObject uiGO = uiTransform != null ? uiTransform.gameObject : dirController.gameObject;
@@ -622,20 +621,17 @@ namespace AppleteaSystems.StageSyncSystem
             AssignIfNull(uiSO, "_sortByNameToggle", sortByNameToggle);
             AssignIfNull(uiSO, "_sortManualToggle", sortManualToggle);
 
-            // Error Detection (Force Launch) UI
+            // Error Detection (Force Launch & Video Fallback) UI
             Transform errorVertical = root.Find("UI/Canvas/Panel/Settings Menu/Error Detection/Vertical");
-            Toggle ignoreThresholdToggle = GetChildComponent<Toggle>(errorVertical, 0);
-            Toggle ignorePerformerToggle = GetChildComponent<Toggle>(errorVertical, 1);
+            Toggle ignoreThresholdToggle = ResolveRef(uiSO, "_ignoreThresholdToggle", GetChildComponent<Toggle>(errorVertical, 0));
+            Toggle ignorePerformerToggle = ResolveRef(uiSO, "_ignorePerformerErrorToggle", GetChildComponent<Toggle>(errorVertical, 1));
             Transform durationFormTransform = errorVertical != null && errorVertical.childCount > 2 ? errorVertical.GetChild(2) : null;
             Transform durationHorizon = durationFormTransform != null ? durationFormTransform.Find("Horizon") : null;
-            Toggle durationOnceToggle = GetChildComponent<Toggle>(durationHorizon, 0);
-            Toggle durationAlwaysToggle = GetChildComponent<Toggle>(durationHorizon, 1);
-
-            AssignIfNull(uiSO, "_ignoreThresholdToggle", ignoreThresholdToggle);
-            AssignIfNull(uiSO, "_ignorePerformerErrorToggle", ignorePerformerToggle);
+            Toggle durationOnceToggle = ResolveRef(uiSO, "_durationOnceToggle", GetChildComponent<Toggle>(durationHorizon, 0));
+            Toggle durationAlwaysToggle = ResolveRef(uiSO, "_durationAlwaysToggle", GetChildComponent<Toggle>(durationHorizon, 1));
+            Toggle autoUnityFallbackToggle = ResolveRef(uiSO, "_autoUnityFallbackToggle", FindComponent<Toggle>(errorVertical, "AutoUnityFallbackToggle"));
+            Toggle forceUnityPlayerToggle = ResolveRef(uiSO, "_forceUnityVideoPlayerToggle", FindComponent<Toggle>(errorVertical, "ForceUnityVideoPlayerToggle"));
             AssignIfNull(uiSO, "_forceLaunchDurationForm", durationFormTransform != null ? durationFormTransform.gameObject : null);
-            AssignIfNull(uiSO, "_durationOnceToggle", durationOnceToggle);
-            AssignIfNull(uiSO, "_durationAlwaysToggle", durationAlwaysToggle);
 
             // Delay Calculation UI
             Transform delayHorizon = root.Find("UI/Canvas/Panel/Settings Menu/Delay Calculation/Horizon");
@@ -674,8 +670,11 @@ namespace AppleteaSystems.StageSyncSystem
 
                 ConfigureToggleForUdon(uiSO.FindProperty("_delayDefaultToggle")?.objectReferenceValue as Toggle, uiUdon, "OnDelayCalculationToggleChanged");
                 ConfigureToggleForUdon(uiSO.FindProperty("_delayFallbackToggle")?.objectReferenceValue as Toggle, uiUdon, "OnDelayCalculationToggleChanged");
+                ConfigureToggleForUdon(uiSO.FindProperty("_autoUnityFallbackToggle")?.objectReferenceValue as Toggle, uiUdon, "OnVideoFallbackToggleChanged", clearGroup: true);
+                ConfigureToggleForUdon(uiSO.FindProperty("_forceUnityVideoPlayerToggle")?.objectReferenceValue as Toggle, uiUdon, "OnVideoFallbackToggleChanged", clearGroup: true);
 
                 SetupMainUIPlaybackControls(root, uiController, uiSO, uiUdon);
+                SetupOptionalUrlOverrideUI(root, uiController, uiSO, uiUdon);
                 SetupBeaconAssignmentUI(root, uiController, uiSO, uiUdon);
             }
 
@@ -699,6 +698,63 @@ namespace AppleteaSystems.StageSyncSystem
             UdonSharpEditorUtility.CopyProxyToUdon(uiController);
         }
 
+        private static T ResolveRef<T>(SerializedObject so, string propName, T pathFallback) where T : UnityEngine.Object
+        {
+            if (so == null) return pathFallback;
+            SerializedProperty prop = so.FindProperty(propName);
+            if (prop == null) return pathFallback;
+            T existing = prop.objectReferenceValue as T;
+            if (existing != null) return existing;
+            if (pathFallback != null)
+            {
+                prop.objectReferenceValue = pathFallback;
+            }
+            return pathFallback;
+        }
+
+        private static T[] ResolveObjectArray<T>(SerializedProperty prop, T[] fallback) where T : UnityEngine.Object
+        {
+            int len = fallback != null ? fallback.Length : (prop != null && prop.isArray ? prop.arraySize : 0);
+            T[] result = new T[len];
+            if (prop == null || !prop.isArray) return fallback ?? result;
+            if (prop.arraySize != len) prop.arraySize = len;
+            for (int i = 0; i < len; i++)
+            {
+                SerializedProperty el = prop.GetArrayElementAtIndex(i);
+                T existing = el.objectReferenceValue as T;
+                if (existing != null)
+                {
+                    result[i] = existing;
+                }
+                else if (fallback != null && i < fallback.Length && fallback[i] != null)
+                {
+                    el.objectReferenceValue = fallback[i];
+                    result[i] = fallback[i];
+                }
+            }
+            return result;
+        }
+
+        private static Transform ResolveDirectionSWRoot(Transform dirControllerRoot, SerializedObject targetUIControllerSO, string defaultPath)
+        {
+            if (targetUIControllerSO != null)
+            {
+                SerializedProperty sws = targetUIControllerSO.FindProperty("_directionSWs");
+                if (sws != null && sws.isArray)
+                {
+                    for (int i = 0; i < sws.arraySize; i++)
+                    {
+                        Button btn = sws.GetArrayElementAtIndex(i).objectReferenceValue as Button;
+                        if (btn != null && btn.transform.parent != null && btn.transform.parent.parent != null)
+                        {
+                            return btn.transform.parent.parent;
+                        }
+                    }
+                }
+            }
+            return dirControllerRoot != null ? dirControllerRoot.Find(defaultPath) : null;
+        }
+
         private static void AssignIfNull(SerializedObject so, string propName, UnityEngine.Object targetObj)
         {
             if (so == null || targetObj == null) return;
@@ -713,45 +769,62 @@ namespace AppleteaSystems.StageSyncSystem
         {
             if (root == null || uiController == null || uiSO == null || uiUdon == null) return;
             Transform playlistMenu = root.Find("UI/Canvas/Panel/Playlist Menu");
-            if (playlistMenu == null) return;
+            Transform controlsTrans = playlistMenu != null ? playlistMenu.Find("PlaybackControls") : null;
 
-            Transform controlsTrans = playlistMenu.Find("PlaybackControls");
-            if (controlsTrans == null)
-            {
-                Debug.LogWarning("[Stage Sync System] 'PlaybackControls' が見つかりません。Prefab内のUIを使用してください。", playlistMenu);
-                return;
-            }
-
-            Text stateText = FindComponent<Text>(controlsTrans, "StateText");
-            Button playBtn = FindComponent<Button>(controlsTrans, "PlayButton");
-            Text playTxt = playBtn != null ? playBtn.GetComponentInChildren<Text>(true) : null;
-            Button stopBtn = FindComponent<Button>(controlsTrans, "StopButton");
-            Text stopTxt = stopBtn != null ? stopBtn.GetComponentInChildren<Text>(true) : null;
+            uiSO.Update();
+            Text stateText = ResolveRef(uiSO, "_playbackStateText", FindComponent<Text>(controlsTrans, "StateText"));
+            Button playBtn = ResolveRef(uiSO, "_playButton", FindComponent<Button>(controlsTrans, "PlayButton"));
+            Text playTxt = ResolveRef(uiSO, "_playButtonText", playBtn != null ? playBtn.GetComponentInChildren<Text>(true) : null);
+            Button stopBtn = ResolveRef(uiSO, "_stopButton", FindComponent<Button>(controlsTrans, "StopButton"));
+            Text stopTxt = ResolveRef(uiSO, "_stopButtonText", stopBtn != null ? stopBtn.GetComponentInChildren<Text>(true) : null);
+            uiSO.ApplyModifiedPropertiesWithoutUndo();
 
             ConfigureButtonForUdon(playBtn, uiUdon, "OnPlayButtonClicked");
             ConfigureButtonForUdon(stopBtn, uiUdon, "OnStopButtonClicked");
+        }
+
+        internal static void SetupOptionalUrlOverrideUI(Transform root, SSSUIController uiController, SerializedObject uiSO, VRC.Udon.UdonBehaviour uiUdon)
+        {
+            if (root == null || uiController == null || uiSO == null || uiUdon == null) return;
+            Transform playlistMenu = root.Find("UI/Canvas/Panel/Playlist Menu");
+            Transform barTrans = playlistMenu != null ? playlistMenu.Find("UrlOverrideBar") : null;
 
             uiSO.Update();
-            AssignIfNull(uiSO, "_playbackStateText", stateText);
-            AssignIfNull(uiSO, "_playButton", playBtn);
-            AssignIfNull(uiSO, "_playButtonText", playTxt);
-            AssignIfNull(uiSO, "_stopButton", stopBtn);
-            AssignIfNull(uiSO, "_stopButtonText", stopTxt);
+            Button toggleBtn = ResolveRef(uiSO, "_urlOverrideToggleButton", FindComponent<Button>(playlistMenu, "PlaybackControls/UrlOverrideToggleButton"));
+            GameObject barPanel = ResolveRef(uiSO, "_urlOverridePanel", barTrans != null ? barTrans.gameObject : null);
+            Transform resolvedBarTrans = barPanel != null ? barPanel.transform : barTrans;
+            Button prevBtn = ResolveRef(uiSO, "_urlOverridePrevButton", resolvedBarTrans != null ? (FindComponent<Button>(resolvedBarTrans, "HeaderRow/PrevTargetButton") ?? FindComponent<Button>(resolvedBarTrans, "PrevTargetButton")) : null);
+            Button nextBtn = ResolveRef(uiSO, "_urlOverrideNextButton", resolvedBarTrans != null ? (FindComponent<Button>(resolvedBarTrans, "HeaderRow/NextTargetButton") ?? FindComponent<Button>(resolvedBarTrans, "NextTargetButton")) : null);
+            Text targetTxt = ResolveRef(uiSO, "_urlOverrideTargetText", resolvedBarTrans != null ? (FindComponent<Text>(resolvedBarTrans, "HeaderRow/TargetLabel") ?? FindComponent<Text>(resolvedBarTrans, "TargetLabel")) : null);
+            VRCUrlInputField urlInput = ResolveRef(uiSO, "_urlOverrideInputField", resolvedBarTrans != null ? (FindComponent<VRCUrlInputField>(resolvedBarTrans, "InputRow/UrlInputField") ?? FindComponent<VRCUrlInputField>(resolvedBarTrans, "UrlInputField")) : null);
+            Button resetBtn = ResolveRef(uiSO, "_urlOverrideResetButton", resolvedBarTrans != null ? (FindComponent<Button>(resolvedBarTrans, "InputRow/ResetUrlButton") ?? FindComponent<Button>(resolvedBarTrans, "ResetUrlButton")) : null);
+            Button closeBtn = ResolveRef(uiSO, "_urlOverrideCloseButton", resolvedBarTrans != null ? (FindComponent<Button>(resolvedBarTrans, "HeaderRow/CloseUrlButton") ?? FindComponent<Button>(resolvedBarTrans, "CloseUrlButton")) : null);
+            ResolveRef(uiSO, "_urlOverrideStatusBadgeText", resolvedBarTrans != null ? FindComponent<Text>(resolvedBarTrans, "HeaderRow/StatusBadge/Text") : null);
+            ResolveRef(uiSO, "_urlOverrideStatusBadgeBg", resolvedBarTrans != null ? FindComponent<Image>(resolvedBarTrans, "HeaderRow/StatusBadge") : null);
             uiSO.ApplyModifiedPropertiesWithoutUndo();
+
+            ConfigureButtonForUdon(toggleBtn, uiUdon, "OnUrlOverrideToggleClicked");
+            ConfigureButtonForUdon(prevBtn, uiUdon, "OnUrlOverridePrevTargetClicked");
+            ConfigureButtonForUdon(nextBtn, uiUdon, "OnUrlOverrideNextTargetClicked");
+            ConfigureButtonForUdon(resetBtn, uiUdon, "OnUrlOverrideResetClicked");
+            ConfigureButtonForUdon(closeBtn, uiUdon, "OnUrlOverrideCloseClicked");
+            ConfigureUrlInputForUdon(urlInput, uiUdon, "OnUrlOverrideInputEndEdit");
+        }
+
+        private static void ConfigureUrlInputForUdon(VRCUrlInputField urlInput, VRC.Udon.UdonBehaviour targetUdon, string eventName)
+        {
+            if (urlInput == null || targetUdon == null) return;
+            SerializedObject inputSO = new SerializedObject(urlInput);
+            inputSO.Update();
+            EnsurePersistentSendCustomEvent(inputSO, "m_OnEndEdit.m_PersistentCalls.m_Calls", targetUdon, eventName);
+            inputSO.ApplyModifiedPropertiesWithoutUndo();
         }
 
         internal static void SetupBeaconAssignmentUI(Transform root, SSSUIController uiController, SerializedObject uiSO, VRC.Udon.UdonBehaviour uiUdon)
         {
             if (root == null || uiController == null || uiSO == null || uiUdon == null) return;
             Transform delayCalcRoot = root.Find("UI/Canvas/Panel/Settings Menu/Delay Calculation");
-            if (delayCalcRoot == null) return;
-
-            Transform secTrans = delayCalcRoot.Find("BeaconAssignmentSection");
-            if (secTrans == null)
-            {
-                Debug.LogWarning("[Stage Sync System] 'BeaconAssignmentSection' が見つかりません。Prefab内のUIを使用してください。", delayCalcRoot);
-                return;
-            }
+            Transform secTrans = delayCalcRoot != null ? delayCalcRoot.Find("BeaconAssignmentSection") : null;
 
             Button[] slotBtns = new Button[3];
             Text[] slotValueTexts = new Text[3];
@@ -760,69 +833,128 @@ namespace AppleteaSystems.StageSyncSystem
 
             for (int s = 0; s < 3; s++)
             {
-                Transform cardTrans = secTrans.Find($"SlotCard_{s}");
+                Transform cardTrans = secTrans != null ? FindDescendantByName(secTrans, $"SlotCard_{s}") : null;
                 if (cardTrans == null) continue;
 
-                Image cardBg = cardTrans.GetComponent<Image>();
-                Button cardBtn = cardTrans.GetComponent<Button>();
-                Text valTxt = FindComponent<Text>(cardTrans, "SlotValue");
-                Button clrBtn = FindComponent<Button>(cardTrans, "ClearButton");
-
-                slotBgImages[s] = cardBg;
-                slotBtns[s] = cardBtn;
-                slotValueTexts[s] = valTxt;
-                clearBtns[s] = clrBtn;
-
-                ConfigureButtonForUdon(cardBtn, uiUdon, $"OnSelectBeaconSlot{s}");
-                ConfigureButtonForUdon(clrBtn, uiUdon, $"OnClearBeaconSlot{s}");
+                slotBgImages[s] = cardTrans.GetComponent<Image>();
+                slotBtns[s] = cardTrans.GetComponent<Button>();
+                slotValueTexts[s] = FindComponent<Text>(cardTrans, "SlotValue");
+                clearBtns[s] = FindComponent<Button>(cardTrans, "ClearButton");
             }
 
-            Transform actTrans = secTrans.Find("ActionRow");
+            Transform actTrans = secTrans != null ? (secTrans.Find("ActionRow") ?? FindDescendantByName(secTrans, "ActionRow")) : null;
             Text hdrTxt = actTrans != null ? FindComponent<Text>(actTrans, "PickerHeader") : null;
             Button selfBtn = actTrans != null ? FindComponent<Button>(actTrans, "AssignSelfBtn") : null;
             Button resetBtn = actTrans != null ? FindComponent<Button>(actTrans, "ResetAllBtn") : null;
             Button refreshBtn = actTrans != null ? FindComponent<Button>(actTrans, "RefreshBtn") : null;
 
-            ConfigureButtonForUdon(selfBtn, uiUdon, "OnBeaconAssignSelfClicked");
-            ConfigureButtonForUdon(resetBtn, uiUdon, "OnBeaconResetAllClicked");
-            ConfigureButtonForUdon(refreshBtn, uiUdon, "OnBeaconRefreshClicked");
-
             Button[] playerBtns = new Button[8];
             Text[] playerBtnTexts = new Text[8];
             for (int r = 0; r < 8; r++)
             {
-                Transform rowTrans = secTrans.Find($"PlayerRow_{r}");
+                Transform rowTrans = secTrans != null ? FindDescendantByName(secTrans, $"PlayerRow_{r}") : null;
                 if (rowTrans == null) continue;
                 Button rowBtn = rowTrans.GetComponent<Button>();
-                Text rowTxt = rowBtn != null ? rowBtn.GetComponentInChildren<Text>(true) : null;
-                ConfigureDirectionSWTemplateButton(rowBtn, uiUdon, "OnBeaconPlayerButtonClicked");
                 playerBtns[r] = rowBtn;
-                playerBtnTexts[r] = rowTxt;
+                playerBtnTexts[r] = rowBtn != null ? rowBtn.GetComponentInChildren<Text>(true) : null;
             }
 
-            Transform pageRowTrans = secTrans.Find("PaginationRow");
+            Transform pageRowTrans = secTrans != null ? (secTrans.Find("PaginationRow") ?? FindDescendantByName(secTrans, "PaginationRow")) : null;
             Button prevBtn = pageRowTrans != null ? FindComponent<Button>(pageRowTrans, "PrevPageBtn") : null;
             Text pageTxt = pageRowTrans != null ? FindComponent<Text>(pageRowTrans, "PageText") : null;
             Button nextBtn = pageRowTrans != null ? FindComponent<Button>(pageRowTrans, "NextPageBtn") : null;
 
+            uiSO.Update();
+            slotBtns = ResolveObjectArray(uiSO.FindProperty("_beaconSlotButtons"), slotBtns);
+            ResolveObjectArray(uiSO.FindProperty("_beaconSlotValueTexts"), slotValueTexts);
+            ResolveObjectArray(uiSO.FindProperty("_beaconSlotBgImages"), slotBgImages);
+            clearBtns = ResolveObjectArray(uiSO.FindProperty("_beaconClearButtons"), clearBtns);
+            ResolveRef(uiSO, "_beaconPickerHeaderText", hdrTxt);
+            ResolveRef(uiSO, "_beaconPageText", pageTxt);
+            selfBtn = ResolveRef(uiSO, "_beaconAssignSelfButton", selfBtn);
+            resetBtn = ResolveRef(uiSO, "_beaconResetAllButton", resetBtn);
+            refreshBtn = ResolveRef(uiSO, "_beaconRefreshButton", refreshBtn);
+            prevBtn = ResolveRef(uiSO, "_beaconPrevPageButton", prevBtn);
+            nextBtn = ResolveRef(uiSO, "_beaconNextPageButton", nextBtn);
+            playerBtns = ResolveObjectArray(uiSO.FindProperty("_beaconPlayerButtons"), playerBtns);
+            ResolveObjectArray(uiSO.FindProperty("_beaconPlayerButtonTexts"), playerBtnTexts);
+            uiSO.ApplyModifiedPropertiesWithoutUndo();
+
+            for (int s = 0; s < 3; s++)
+            {
+                ConfigureButtonForUdon(slotBtns[s], uiUdon, $"OnSelectBeaconSlot{s}");
+                ConfigureButtonForUdon(clearBtns[s], uiUdon, $"OnClearBeaconSlot{s}");
+            }
+            ConfigureButtonForUdon(selfBtn, uiUdon, "OnBeaconAssignSelfClicked");
+            ConfigureButtonForUdon(resetBtn, uiUdon, "OnBeaconResetAllClicked");
+            ConfigureButtonForUdon(refreshBtn, uiUdon, "OnBeaconRefreshClicked");
+            for (int r = 0; r < playerBtns.Length; r++)
+            {
+                ConfigureDirectionSWTemplateButton(playerBtns[r], uiUdon, "OnBeaconPlayerButtonClicked");
+            }
             ConfigureButtonForUdon(prevBtn, uiUdon, "OnBeaconPrevPageClicked");
             ConfigureButtonForUdon(nextBtn, uiUdon, "OnBeaconNextPageClicked");
 
-            uiSO.Update();
-            AssignObjectArray(uiSO.FindProperty("_beaconSlotButtons"), slotBtns);
-            AssignObjectArray(uiSO.FindProperty("_beaconSlotValueTexts"), slotValueTexts);
-            AssignObjectArray(uiSO.FindProperty("_beaconSlotBgImages"), slotBgImages);
-            AssignObjectArray(uiSO.FindProperty("_beaconClearButtons"), clearBtns);
-            AssignIfNull(uiSO, "_beaconPickerHeaderText", hdrTxt);
-            AssignIfNull(uiSO, "_beaconPageText", pageTxt);
-            AssignIfNull(uiSO, "_beaconAssignSelfButton", selfBtn);
-            AssignIfNull(uiSO, "_beaconResetAllButton", resetBtn);
-            AssignIfNull(uiSO, "_beaconRefreshButton", refreshBtn);
-            AssignIfNull(uiSO, "_beaconPrevPageButton", prevBtn);
-            AssignIfNull(uiSO, "_beaconNextPageButton", nextBtn);
-            AssignObjectArray(uiSO.FindProperty("_beaconPlayerButtons"), playerBtns);
-            AssignObjectArray(uiSO.FindProperty("_beaconPlayerButtonTexts"), playerBtnTexts);
-            uiSO.ApplyModifiedPropertiesWithoutUndo();
+            // Delay Calculation タブ / Settings Menu 切替時にレイアウト再計算とリスト更新を走らせる
+            Transform settingTabs = root.Find("UI/Canvas/Panel/Settings Menu/Setting Tabs");
+            if (settingTabs != null)
+            {
+                Toggle delayTabToggle = FindToggleTargetingObject(settingTabs, delayCalcRoot != null ? delayCalcRoot.gameObject : null)
+                    ?? GetChildComponent<Toggle>(settingTabs, 2);
+                if (delayTabToggle != null)
+                {
+                    SerializedObject tabSO = new SerializedObject(delayTabToggle);
+                    tabSO.Update();
+                    EnsurePersistentSendCustomEvent(tabSO, "onValueChanged.m_PersistentCalls.m_Calls", uiUdon, "OnDelayCalculationTabChanged");
+                    tabSO.ApplyModifiedPropertiesWithoutUndo();
+                }
+            }
+
+            Transform windowSwitch = root.Find("UI/Canvas/Panel/Window Switch");
+            Transform settingsMenuTrans = root.Find("UI/Canvas/Panel/Settings Menu");
+            if (windowSwitch != null && settingsMenuTrans != null)
+            {
+                Toggle settingsSwitchToggle = FindToggleTargetingObject(windowSwitch, settingsMenuTrans.gameObject);
+                if (settingsSwitchToggle != null)
+                {
+                    SerializedObject swSO = new SerializedObject(settingsSwitchToggle);
+                    swSO.Update();
+                    EnsurePersistentSendCustomEvent(swSO, "onValueChanged.m_PersistentCalls.m_Calls", uiUdon, "OnDelayCalculationTabChanged");
+                    swSO.ApplyModifiedPropertiesWithoutUndo();
+                }
+            }
+        }
+
+        private static Transform FindDescendantByName(Transform root, string targetName)
+        {
+            if (root == null || string.IsNullOrEmpty(targetName)) return null;
+            for (int i = 0; i < root.childCount; i++)
+            {
+                Transform child = root.GetChild(i);
+                if (child.name == targetName) return child;
+                Transform found = FindDescendantByName(child, targetName);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        private static Toggle FindToggleTargetingObject(Transform parent, GameObject targetObj)
+        {
+            if (parent == null || targetObj == null) return null;
+            for (int i = 0; i < parent.childCount; i++)
+            {
+                Toggle toggle = parent.GetChild(i).GetComponent<Toggle>();
+                if (toggle == null) continue;
+                int count = toggle.onValueChanged.GetPersistentEventCount();
+                for (int c = 0; c < count; c++)
+                {
+                    if (toggle.onValueChanged.GetPersistentTarget(c) == targetObj)
+                    {
+                        return toggle;
+                    }
+                }
+            }
+            return null;
         }
 
         private static void AssignObjectArray(SerializedProperty prop, UnityEngine.Object[] objs)
@@ -1112,25 +1244,33 @@ namespace AppleteaSystems.StageSyncSystem
                 return;
             }
 
-            Transform directionSortRoot = dirController.transform.Find("UI/Canvas/Panel/Settings Menu/Direction Sort");
-            if (directionSortRoot == null) return;
-
-            Transform drawerTrans = directionSortRoot.Find("ManualSortDrawer");
-            if (drawerTrans == null)
-            {
-                Debug.LogWarning("[Stage Sync System] 'ManualSortDrawer' が見つかりません。Prefab内のUIを使用してください。", directionSortRoot);
-                return;
-            }
-            GameObject drawerGO = drawerTrans.gameObject;
-
-            SSSRuntimeManualSorter sorter = drawerGO.GetComponent<SSSRuntimeManualSorter>();
+            SSSRuntimeManualSorter sorter = uiControllerSO != null
+                ? uiControllerSO.FindProperty("_runtimeManualSorter")?.objectReferenceValue as SSSRuntimeManualSorter
+                : null;
             if (sorter == null)
             {
-                if (BuildPipeline.isBuildingPlayer) return;
-                sorter = drawerGO.AddUdonSharpComponent<SSSRuntimeManualSorter>();
-                VRC.Udon.UdonBehaviour sorterBacking = UdonSharpEditorUtility.GetBackingUdonBehaviour(sorter);
-                if (sorterBacking != null) sorterBacking.SyncMethod = Networking.SyncType.None;
+                sorter = dirController.GetComponentInChildren<SSSRuntimeManualSorter>(true);
             }
+            if (sorter == null)
+            {
+                Transform directionSortRoot = dirController.transform.Find("UI/Canvas/Panel/Settings Menu/Direction Sort");
+                Transform drawerTrans = directionSortRoot != null ? directionSortRoot.Find("ManualSortDrawer") : null;
+                if (drawerTrans != null)
+                {
+                    sorter = drawerTrans.GetComponent<SSSRuntimeManualSorter>();
+                    if (sorter == null && !IsBuildTime)
+                    {
+                        sorter = drawerTrans.gameObject.AddUdonSharpComponent<SSSRuntimeManualSorter>();
+                        VRC.Udon.UdonBehaviour sorterBacking = UdonSharpEditorUtility.GetBackingUdonBehaviour(sorter);
+                        if (sorterBacking != null) sorterBacking.SyncMethod = Networking.SyncType.None;
+                    }
+                }
+            }
+            if (sorter == null) return;
+            GameObject drawerGO = sorter.gameObject;
+
+            SerializedObject sorterSO = new SerializedObject(sorter);
+            sorterSO.Update();
 
             Transform scrollTrans = drawerGO.transform.Find("SortScrollView");
             Transform vpTrans = scrollTrans != null ? scrollTrans.Find("Viewport") : null;
@@ -1139,18 +1279,21 @@ namespace AppleteaSystems.StageSyncSystem
             Transform overlayTrans = scrollTrans != null ? scrollTrans.Find("DragInputOverlaySlider") : null;
             Transform sbTrans = scrollTrans != null ? scrollTrans.Find("VerticalScrollbar") : null;
 
-            if (contentTrans == null)
+            RectTransform vpRect = ResolveRef(sorterSO, "_sortViewportRect", vpTrans != null ? vpTrans.GetComponent<RectTransform>() : null);
+            RectTransform contentRect = ResolveRef(sorterSO, "_sortContentRect", contentTrans != null ? contentTrans.GetComponent<RectTransform>() : null);
+            RectTransform phRect = ResolveRef(sorterSO, "_placeholderBarRect", phTrans != null ? phTrans.GetComponent<RectTransform>() : null);
+            Slider overlaySlider = ResolveRef(sorterSO, "_dragOverlaySlider", overlayTrans != null ? overlayTrans.GetComponent<Slider>() : null);
+            Scrollbar verticalScrollbar = ResolveRef(sorterSO, "_verticalScrollbar", sbTrans != null ? sbTrans.GetComponent<Scrollbar>() : null);
+            EventTrigger overlayTrigger = overlaySlider != null ? overlaySlider.GetComponent<EventTrigger>() : null;
+
+            if (contentRect == null)
             {
+                sorterSO.ApplyModifiedPropertiesWithoutUndo();
                 Debug.LogWarning("[Stage Sync System] 'ManualSortDrawer/SortScrollView/Viewport/Content' が見つかりません。", drawerGO);
                 return;
             }
-
-            RectTransform vpRect = vpTrans.GetComponent<RectTransform>();
-            RectTransform contentRect = contentTrans.GetComponent<RectTransform>();
-            RectTransform phRect = phTrans != null ? phTrans.GetComponent<RectTransform>() : null;
-            Slider overlaySlider = overlayTrans != null ? overlayTrans.GetComponent<Slider>() : null;
-            EventTrigger overlayTrigger = overlayTrans != null ? overlayTrans.GetComponent<EventTrigger>() : null;
-            Scrollbar verticalScrollbar = sbTrans != null ? sbTrans.GetComponent<Scrollbar>() : null;
+            contentTrans = contentRect.transform;
+            if (phRect != null) phTrans = phRect.transform;
 
             const float itemHeight = 68f;
             const float itemSpacing = 8f;
@@ -1172,12 +1315,28 @@ namespace AppleteaSystems.StageSyncSystem
                     existingSortItems.Add(child.gameObject);
                 }
             }
-            if (!BuildPipeline.isBuildingPlayer)
+            if (!IsBuildTime)
             {
                 for (int i = existingSortItems.Count - 1; i >= count; i--)
                 {
-                    DestroyImmediate(existingSortItems[i]);
+                    if (!PrefabUtility.IsPartOfPrefabInstance(existingSortItems[i]))
+                    {
+                        DestroyImmediate(existingSortItems[i]);
+                    }
+                    else
+                    {
+                        existingSortItems[i].SetActive(false);
+                    }
                     existingSortItems.RemoveAt(i);
+                }
+            }
+
+            if (existingSortItems.Count == 0 && count > 0 && !IsBuildTime)
+            {
+                GameObject defaultTemplate = CreateDefaultSortItemTemplate(contentTrans, itemHeight);
+                if (defaultTemplate != null)
+                {
+                    existingSortItems.Add(defaultTemplate);
                 }
             }
 
@@ -1192,35 +1351,24 @@ namespace AppleteaSystems.StageSyncSystem
                 {
                     itemGO = existingSortItems[i];
                 }
-                else if (!BuildPipeline.isBuildingPlayer && existingSortItems.Count > 0 && existingSortItems[0] != null)
+                else if (!IsBuildTime && existingSortItems.Count > 0 && existingSortItems[0] != null)
                 {
                     itemGO = Instantiate(existingSortItems[0], contentTrans, false);
+                    itemGO.name = $"SortItem_{i}";
                 }
                 if (itemGO == null) continue;
 
-                itemGO.name = $"SortItem_{i}";
+                itemGO.SetActive(true);
                 RectTransform itemRect = itemGO.GetComponent<RectTransform>();
                 if (itemRect != null)
                 {
                     itemRect.anchoredPosition = new Vector2(itemRect.anchoredPosition.x, -i * stride);
                 }
 
-                Image itemBg = itemGO.GetComponent<Image>();
-                Image handleImg = FindComponent<Image>(itemGO.transform, "DragHandleIcon");
-                string rankText = (i + 1) < 10 ? $"0{i + 1}" : (i + 1).ToString();
-                Text orderNumText = FindComponent<Text>(itemGO.transform, "OrderNumberText");
-                if (orderNumText != null) orderNumText.text = rankText;
-
-                Text titleText = FindComponent<Text>(itemGO.transform, "DirectionTitleText");
-                if (titleText != null) titleText.text = dirTitle;
-
-                Button upBtn = FindComponent<Button>(itemGO.transform, "MoveUpButton");
-                Button downBtn = FindComponent<Button>(itemGO.transform, "MoveDownButton");
-
                 SSSManualSortItem sortItem = itemGO.GetComponent<SSSManualSortItem>();
                 if (sortItem == null)
                 {
-                    if (BuildPipeline.isBuildingPlayer) continue;
+                    if (IsBuildTime) continue;
                     sortItem = itemGO.AddUdonSharpComponent<SSSManualSortItem>();
                 }
                 VRC.Udon.UdonBehaviour itemUdon = UdonSharpEditorUtility.GetBackingUdonBehaviour(sortItem);
@@ -1230,13 +1378,16 @@ namespace AppleteaSystems.StageSyncSystem
                 itemSO.Update();
                 itemSO.FindProperty("_sorter").objectReferenceValue = sorter;
                 itemSO.FindProperty("_objectIndex").intValue = i;
-                AssignIfNull(itemSO, "_rectTransform", itemRect);
-                AssignIfNull(itemSO, "_bgImage", itemBg);
-                AssignIfNull(itemSO, "_orderNumberText", orderNumText);
-                AssignIfNull(itemSO, "_directionTitleText", titleText);
-                AssignIfNull(itemSO, "_moveUpButton", upBtn);
-                AssignIfNull(itemSO, "_moveDownButton", downBtn);
-                AssignIfNull(itemSO, "_dragHandleImage", handleImg);
+                ResolveRef(itemSO, "_rectTransform", itemRect);
+                ResolveRef(itemSO, "_bgImage", itemGO.GetComponent<Image>());
+                string rankText = (i + 1) < 10 ? $"0{i + 1}" : (i + 1).ToString();
+                Text orderNumText = ResolveRef(itemSO, "_orderNumberText", FindComponent<Text>(itemGO.transform, "OrderNumberText"));
+                if (orderNumText != null) orderNumText.text = rankText;
+                Text titleText = ResolveRef(itemSO, "_directionTitleText", FindComponent<Text>(itemGO.transform, "DirectionTitleText"));
+                if (titleText != null) titleText.text = dirTitle;
+                Button upBtn = ResolveRef(itemSO, "_moveUpButton", FindComponent<Button>(itemGO.transform, "MoveUpButton"));
+                Button downBtn = ResolveRef(itemSO, "_moveDownButton", FindComponent<Button>(itemGO.transform, "MoveDownButton"));
+                ResolveRef(itemSO, "_dragHandleImage", FindComponent<Image>(itemGO.transform, "DragHandleIcon"));
                 itemSO.ApplyModifiedPropertiesWithoutUndo();
 
                 if (itemUdon != null)
@@ -1249,8 +1400,6 @@ namespace AppleteaSystems.StageSyncSystem
                 generatedItems.Add(sortItem);
             }
 
-            SerializedObject sorterSO = new SerializedObject(sorter);
-            sorterSO.Update();
             sorterSO.FindProperty("_sssCore").objectReferenceValue = sssCore;
             sorterSO.FindProperty("_uiController").objectReferenceValue = uiController;
             AssignIfNull(sorterSO, "_sortViewportRect", vpRect);
@@ -1377,7 +1526,7 @@ namespace AppleteaSystems.StageSyncSystem
             performerUI = perfRootGO.GetComponent<SSSPerformerUIController>();
             if (performerUI == null)
             {
-                if (BuildPipeline.isBuildingPlayer) return;
+                if (IsBuildTime) return;
                 performerUI = perfRootGO.AddUdonSharpComponent<SSSPerformerUIController>();
                 VRC.Udon.UdonBehaviour perfBacking = UdonSharpEditorUtility.GetBackingUdonBehaviour(performerUI);
                 if (perfBacking != null) perfBacking.SyncMethod = Networking.SyncType.None;
@@ -1689,57 +1838,189 @@ namespace AppleteaSystems.StageSyncSystem
             dirControllerSO.ApplyModifiedProperties();
         }
 
+        internal static List<GameObject> SyncDirectionSW(Transform DirectorSWRoot, string directionSW_BaseName, List<DirectionObject> directionList)
+        {
+            List<GameObject> tempList = new List<GameObject>();
+            if (DirectorSWRoot == null || directionList == null) return tempList;
+
+            Transform baseTransform = DirectorSWRoot.Find(directionSW_BaseName);
+            GameObject directionSW_Base = baseTransform != null ? baseTransform.gameObject : null;
+
+            List<GameObject> existing = new List<GameObject>();
+            for (int i = 0; i < DirectorSWRoot.childCount; i++)
+            {
+                Transform child = DirectorSWRoot.GetChild(i);
+                if (child.name == directionSW_BaseName) continue;
+                existing.Add(child.gameObject);
+            }
+
+            for (int i = 0; i < directionList.Count; i++)
+            {
+                if (directionList[i] == null) continue;
+
+                GameObject itemGO = null;
+                if (i < existing.Count && existing[i] != null)
+                {
+                    itemGO = existing[i];
+                }
+                else if (!IsBuildTime && directionSW_Base != null)
+                {
+                    // Prefabから生成しない理由として、Buttonコンポーネントの設定項目がPrefabにすると消えてしまう為
+                    itemGO = Instantiate(directionSW_Base, DirectorSWRoot, false);
+                }
+                if (itemGO == null) continue;
+
+                itemGO.SetActive(true);
+                Transform btnTrans = itemGO.transform.Find("Button");
+                Button itemBtn = btnTrans != null ? btnTrans.GetComponent<Button>() : itemGO.GetComponentInChildren<Button>(true);
+                Transform titleTrans = itemGO.transform.Find("Button/Text");
+                Text title = titleTrans != null
+                    ? titleTrans.GetComponent<Text>()
+                    : (itemBtn != null ? itemBtn.GetComponentInChildren<Text>(true) : itemGO.GetComponentInChildren<Text>(true));
+                if (title != null) title.text = directionList[i].directionName;
+                tempList.Add(itemGO);
+            }
+
+            for (int i = existing.Count - 1; i >= directionList.Count; i--)
+            {
+                GameObject excess = existing[i];
+                if (excess == null) continue;
+                if (!IsBuildTime && !PrefabUtility.IsPartOfPrefabInstance(excess))
+                {
+                    DestroyImmediate(excess);
+                }
+                else
+                {
+                    excess.SetActive(false);
+                }
+            }
+
+            return tempList;
+        }
+
         internal static void DeleteDirectionSW(Transform DirectorSWRoot, string directionSW_BaseName)
         {
-            if (DirectorSWRoot == null) return;
+            if (DirectorSWRoot == null || IsBuildTime) return;
             for (int i = DirectorSWRoot.childCount - 1; 0 <= i; i--)
             {
                 Transform item = DirectorSWRoot.GetChild(i);
                 if (item.name == directionSW_BaseName)
                     continue;
-                DestroyImmediate(item.gameObject);
+                if (!PrefabUtility.IsPartOfPrefabInstance(item.gameObject))
+                {
+                    DestroyImmediate(item.gameObject);
+                }
+                else
+                {
+                    item.gameObject.SetActive(false);
+                }
             }
         }
 
         internal static List<GameObject> GenerateDirectionSW(Transform DirectorSWRoot, string directionSW_BaseName, List<DirectionObject> directionList)
         {
-            List<GameObject> tempList = new List<GameObject>();
-            Transform baseTransform = DirectorSWRoot.Find(directionSW_BaseName);
-            if (baseTransform == null || directionList == null) return tempList;
+            return SyncDirectionSW(DirectorSWRoot, directionSW_BaseName, directionList);
+        }
 
-            GameObject directionSW_Base = baseTransform.gameObject;
-            for (int i = 0; i < directionList.Count; i++)
-            {
-                if (directionList[i] == null) continue;
-                // Prefabから生成しない理由として、Buttonコンポーネントの設定項目がPrefabにすると消えてしまう為
-                GameObject temp = Instantiate(directionSW_Base, DirectorSWRoot, false);
-                temp.SetActive(true);
-                Text Title = temp.transform.Find("Button/Text").GetComponent<Text>();
-                Title.text = directionList[i].directionName;
-                tempList.Add(temp);
-            }
-            return tempList;
+        private static GameObject CreateDefaultSortItemTemplate(Transform contentTrans, float itemHeight)
+        {
+            if (contentTrans == null) return null;
+            Font defaultFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            if (defaultFont == null) defaultFont = Resources.GetBuiltinResource<Font>("Arial.ttf");
+
+            GameObject root = new GameObject("SortItem_0", typeof(RectTransform), typeof(Image));
+            root.transform.SetParent(contentTrans, false);
+            RectTransform rt = root.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0f, 1f);
+            rt.anchorMax = new Vector2(1f, 1f);
+            rt.pivot = new Vector2(0.5f, 1f);
+            rt.sizeDelta = new Vector2(0f, itemHeight);
+            root.GetComponent<Image>().color = new Color(0.16f, 0.18f, 0.23f, 0.95f);
+
+            GameObject handleGO = new GameObject("DragHandleIcon", typeof(RectTransform), typeof(Image));
+            handleGO.transform.SetParent(root.transform, false);
+            RectTransform hRt = handleGO.GetComponent<RectTransform>();
+            hRt.anchorMin = new Vector2(0f, 0.5f);
+            hRt.anchorMax = new Vector2(0f, 0.5f);
+            hRt.anchoredPosition = new Vector2(22f, 0f);
+            hRt.sizeDelta = new Vector2(20f, 20f);
+            handleGO.GetComponent<Image>().color = new Color(0.6f, 0.65f, 0.72f, 0.8f);
+
+            GameObject numGO = new GameObject("OrderNumberText", typeof(RectTransform), typeof(Text));
+            numGO.transform.SetParent(root.transform, false);
+            RectTransform nRt = numGO.GetComponent<RectTransform>();
+            nRt.anchorMin = new Vector2(0f, 0f);
+            nRt.anchorMax = new Vector2(0f, 1f);
+            nRt.anchoredPosition = new Vector2(62f, 0f);
+            nRt.sizeDelta = new Vector2(44f, 0f);
+            Text nTxt = numGO.GetComponent<Text>();
+            nTxt.font = defaultFont;
+            nTxt.fontSize = 18;
+            nTxt.alignment = TextAnchor.MiddleCenter;
+            nTxt.color = new Color(0.75f, 0.82f, 0.95f, 1f);
+            nTxt.text = "01";
+
+            GameObject titleGO = new GameObject("DirectionTitleText", typeof(RectTransform), typeof(Text));
+            titleGO.transform.SetParent(root.transform, false);
+            RectTransform tRt = titleGO.GetComponent<RectTransform>();
+            tRt.anchorMin = new Vector2(0f, 0f);
+            tRt.anchorMax = new Vector2(1f, 1f);
+            tRt.offsetMin = new Vector2(96f, 4f);
+            tRt.offsetMax = new Vector2(-120f, -4f);
+            Text tTxt = titleGO.GetComponent<Text>();
+            tTxt.font = defaultFont;
+            tTxt.fontSize = 18;
+            tTxt.alignment = TextAnchor.MiddleLeft;
+            tTxt.color = Color.white;
+            tTxt.text = "Direction";
+
+            CreateSortStepButton("MoveUpButton", root.transform, "▲", new Vector2(-78f, 0f), defaultFont);
+            CreateSortStepButton("MoveDownButton", root.transform, "▼", new Vector2(-34f, 0f), defaultFont);
+            return root;
+        }
+
+        private static void CreateSortStepButton(string name, Transform parent, string label, Vector2 pos, Font font)
+        {
+            GameObject btnGO = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button));
+            btnGO.transform.SetParent(parent, false);
+            RectTransform bRt = btnGO.GetComponent<RectTransform>();
+            bRt.anchorMin = new Vector2(1f, 0.5f);
+            bRt.anchorMax = new Vector2(1f, 0.5f);
+            bRt.anchoredPosition = pos;
+            bRt.sizeDelta = new Vector2(36f, 36f);
+            btnGO.GetComponent<Image>().color = new Color(0.24f, 0.27f, 0.34f, 1f);
+
+            GameObject txtGO = new GameObject("Text", typeof(RectTransform), typeof(Text));
+            txtGO.transform.SetParent(btnGO.transform, false);
+            RectTransform tRt = txtGO.GetComponent<RectTransform>();
+            tRt.anchorMin = Vector2.zero;
+            tRt.anchorMax = Vector2.one;
+            tRt.offsetMin = Vector2.zero;
+            tRt.offsetMax = Vector2.zero;
+            Text txt = txtGO.GetComponent<Text>();
+            txt.font = font;
+            txt.fontSize = 16;
+            txt.alignment = TextAnchor.MiddleCenter;
+            txt.color = Color.white;
+            txt.text = label;
         }
 
         internal static void SettingDirection_UIController(SerializedObject targetUIControllerSO, in List<GameObject> directionSWList)
         {
-            if (targetUIControllerSO == null) return;
+            if (targetUIControllerSO == null || directionSWList == null) return;
             targetUIControllerSO.Update();
             SerializedProperty DirectionSWs = targetUIControllerSO.FindProperty("_directionSWs");
             if (DirectionSWs == null) return;
 
-            if (directionSWList == null)
-            {
-                DirectionSWs.arraySize = 0;
-                targetUIControllerSO.ApplyModifiedProperties();
-                return;
-            }
             DirectionSWs.arraySize = directionSWList.Count;
 
             for (int i = 0; i < directionSWList.Count; i++)
             {
                 SerializedProperty element = DirectionSWs.GetArrayElementAtIndex(i);
-                element.objectReferenceValue = directionSWList[i].transform.Find("Button").GetComponent<Button>();
+                Transform btnTrans = directionSWList[i] != null ? directionSWList[i].transform.Find("Button") : null;
+                element.objectReferenceValue = btnTrans != null
+                    ? btnTrans.GetComponent<Button>()
+                    : (directionSWList[i] != null ? directionSWList[i].GetComponentInChildren<Button>(true) : null);
             }
             targetUIControllerSO.ApplyModifiedProperties();
         }
@@ -2182,58 +2463,67 @@ namespace AppleteaSystems.StageSyncSystem
 
         public void OnProcessScene(Scene scene, BuildReport report)
         {
-            SSSCore sssCore = StageSyncSystem_Editor.GetSSSCore();
-            if (sssCore == null) return;
-
-            Component yamaController = StageSyncSystem_Editor.GetYamaPlayerController();
-            Component iwasyncCore = StageSyncSystem_Editor.GetIwasyncCore();
-
-            SerializedObject sssCoreSO = new SerializedObject(sssCore);
-            StageSyncSystem_Editor.SetVideoPlayers(yamaController, iwasyncCore, sssCoreSO);
-            StageSyncSystem_Editor.SetupBridges(sssCore, yamaController, iwasyncCore, sssCoreSO);
-
-            StageSyncSystem_Editor.GetSyncedDirectionList(sssCoreSO, out List<DirectionObject> directions);
-            DirectionController dirController = sssCore.GetComponentInParent<DirectionController>();
-
-            sssCoreSO.Update();
-            StageSyncSystem_Editor.SanitizePerformerObjectArray(sssCoreSO.FindProperty("_performerEnableObjects"), sssCore, dirController);
-            StageSyncSystem_Editor.SanitizePerformerObjectArray(sssCoreSO.FindProperty("_performerDisableObjects"), sssCore, dirController);
-            sssCoreSO.ApplyModifiedProperties();
-
-            if (dirController != null)
+            bool prev = StageSyncSystem_Editor.IsProcessingSceneBuild;
+            StageSyncSystem_Editor.IsProcessingSceneBuild = prev || report != null || BuildPipeline.isBuildingPlayer;
+            try
             {
-                SerializedObject dirControllerSO = new SerializedObject(dirController);
-                StageSyncSystem_Editor.SetupUIController(
-                    dirController,
-                    dirControllerSO,
-                    sssCore,
-                    sssCoreSO,
-                    out SSSUIController uiController,
-                    out SerializedObject uiControllerSO);
-                StageSyncSystem_Editor.SetupPerformerPortableUI(
-                    dirController,
-                    dirControllerSO,
-                    sssCore,
-                    sssCoreSO,
-                    uiController,
-                    uiControllerSO,
-                    out SSSPerformerUIController performerUI,
-                    out SerializedObject performerUISO);
-                StageSyncSystem_Editor.ApplyDirectionOrder(
-                    dirController,
-                    dirControllerSO,
-                    sssCore,
-                    sssCoreSO,
-                    uiController,
-                    uiControllerSO,
-                    directions,
-                    performerUI,
-                    performerUISO);
+                SSSCore sssCore = StageSyncSystem_Editor.GetSSSCore();
+                if (sssCore == null) return;
+
+                Component yamaController = StageSyncSystem_Editor.GetYamaPlayerController();
+                Component iwasyncCore = StageSyncSystem_Editor.GetIwasyncCore();
+
+                SerializedObject sssCoreSO = new SerializedObject(sssCore);
+                StageSyncSystem_Editor.SetVideoPlayers(yamaController, iwasyncCore, sssCoreSO);
+                StageSyncSystem_Editor.SetupBridges(sssCore, yamaController, iwasyncCore, sssCoreSO);
+
+                StageSyncSystem_Editor.GetSyncedDirectionList(sssCoreSO, out List<DirectionObject> directions);
+                DirectionController dirController = sssCore.GetComponentInParent<DirectionController>();
+
+                sssCoreSO.Update();
+                StageSyncSystem_Editor.SanitizePerformerObjectArray(sssCoreSO.FindProperty("_performerEnableObjects"), sssCore, dirController);
+                StageSyncSystem_Editor.SanitizePerformerObjectArray(sssCoreSO.FindProperty("_performerDisableObjects"), sssCore, dirController);
+                sssCoreSO.ApplyModifiedProperties();
+
+                if (dirController != null)
+                {
+                    SerializedObject dirControllerSO = new SerializedObject(dirController);
+                    StageSyncSystem_Editor.SetupUIController(
+                        dirController,
+                        dirControllerSO,
+                        sssCore,
+                        sssCoreSO,
+                        out SSSUIController uiController,
+                        out SerializedObject uiControllerSO);
+                    StageSyncSystem_Editor.SetupPerformerPortableUI(
+                        dirController,
+                        dirControllerSO,
+                        sssCore,
+                        sssCoreSO,
+                        uiController,
+                        uiControllerSO,
+                        out SSSPerformerUIController performerUI,
+                        out SerializedObject performerUISO);
+                    StageSyncSystem_Editor.ApplyDirectionOrder(
+                        dirController,
+                        dirControllerSO,
+                        sssCore,
+                        sssCoreSO,
+                        uiController,
+                        uiControllerSO,
+                        directions,
+                        performerUI,
+                        performerUISO);
+                }
+                else if (directions != null && directions.Count > 0)
+                {
+                    StageSyncSystem_Editor.SettingDirection_Core(sssCoreSO, directions);
+                    UdonSharpEditorUtility.CopyProxyToUdon(sssCore);
+                }
             }
-            else if (directions != null && directions.Count > 0)
+            finally
             {
-                StageSyncSystem_Editor.SettingDirection_Core(sssCoreSO, directions);
-                UdonSharpEditorUtility.CopyProxyToUdon(sssCore);
+                StageSyncSystem_Editor.IsProcessingSceneBuild = prev;
             }
         }
     }

@@ -100,7 +100,8 @@ v2.0.1 では動画の読み込みと再生開始を明確に分離していま�
 
 ## 5. Editor 拡張の設計方針（非破壊バインド専用）
 - `StageSyncSystem_Editor.cs` は **UIオブジェクトの自動生成やレイアウト・RectTransform・見た目の上書きを一切行いません**。
-- `Stage Sync System.prefab` またはシーン上に既に配置されているUIオブジェクトを検索し、SerializedProperty 参照と Udon 永続イベントのみを結線します。
+- **Reference-First バインド**: `SSSUIController`・`SSSRuntimeManualSorter`・`SSSPerformerUIController` 等に既に結線されている参照を最優先で維持し、名前変更や階層移動を行っても参照が外れない設計です（未結線時のみ既定パスで補完）。
+- `ManualSortDrawer` の `Content` に `SortItem_*` が 0 件の初期状態では、Edit モード時にのみ初期テンプレート（`SortItem_0`〜）を生成して演出一覧を結線します。
 - ワールドビルド中（`BuildPipeline.isBuildingPlayer == true`）の `OnProcessScene` では `AddUdonSharpComponent` や `SortItem_*` の生成・破棄を行わず、一時ビルドシーン破棄後の `UdonSharpEditorUtility.RunBehaviourSetup` `delayCall` による `MissingReferenceException` を防止します。
 - ドメインリロード時の自動シーン保存も行いません。手動で再結線したい場合はメニュー `Tools/Stage Sync System/Rebind UI References (No Layout Changes)` を使用してください。
 
@@ -108,7 +109,10 @@ v2.0.1 では動画の読み込みと再生開始を明確に分離していま�
 
 ## 6. 自動テスト & ランタイム検証
 - **Editor 自動テスト**: `Tools/Stage Sync System/Run Automated Verification Tests`
-  - `SSSCore` の `Update()` 不在、Load/Play 分離 API、IwaSync 契約（`Pause()` 契約・`EnsureNonOwnerIwaSyncLoad`・リトライ余裕・`clockTime` 復元・`SSSIwaSyncBridge` API）、YamaPlayer 1st-Load / `IsVideoPlayerLoadedForStandby` 修正、ビルド時 `BuildPipeline.isBuildingPlayer` ガード、Editor 非破壊ポリシー、3-Beacon アルゴリズム、Trigger 状態マシン＆Force Launch 例外ルール、RuntimeSuite ログ出力、シーン結線を自動検証します。
+  - `SSSCore` の `Update()` 不在、Load/Play 分離 API、IwaSync 契約（`Pause()` 契約・`EnsureNonOwnerIwaSyncLoad`・リトライ余裕・`clockTime` 復元・`SSSIwaSyncBridge` API）、YamaPlayer 1st-Load / `IsVideoPlayerLoadedForStandby` 修正、UnityVideoPlayer フォールバック & ランタイム URL オーバーライド、ビルド時 `BuildPipeline.isBuildingPlayer` / `SyncDirectionSW` ガード、Editor 非破壊ポリシー、3-Beacon アルゴリズム、Trigger 状態マシン＆Force Launch 例外ルール、RuntimeSuite ログ出力、シーン結線を自動検証します。
+- **オプトイン UI 追加ツール**: `Tools/Stage Sync System/Add Minimal URL Override & Fallback UI (Opt-In)`
+  - デフォルト UI のシンプルさを維持したまま、折りたたみ式のランタイム URL 入力バーと UnityVideoPlayer フォールバックトグルを追加します（自動実行は行いません）。
+  - 既存の `UrlOverrideBar` を最新デザイン（`PlaybackControls` 上配置・閉じるボタン・URL 常時表示）へ更新する場合は `Tools/Stage Sync System/Upgrade URL Override Bar Design (Opt-In)` を使用します。
 - **遅延最適化シミュレーション**: `Tools/Stage Sync System/Run Delay Optimization Simulation`
 - **ランタイム検証スイート**: `Tools/Stage Sync System/Create Runtime Verification Suite in Scene`
   - `SSSRuntimeVerificationSuite` をシーンへ配置し、VRChat実機上で `ZeroPlaybackPing`・`PostStageRecalc`・`PerformerExcludedFromAutoBeacon`・`ForcedPerformerSlot0AppliedAndRestored`・各フェーズの最大フレーム時間（>33msヒッチ回数）を `[SSS-RT-SUMMARY]` として出力します。

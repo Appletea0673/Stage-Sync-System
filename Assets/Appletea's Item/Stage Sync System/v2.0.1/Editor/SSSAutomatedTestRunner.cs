@@ -66,7 +66,7 @@ namespace AppleteaSystems.StageSyncSystem
                 if (!path.Contains("v2.0.1")) continue;
                 string src = File.ReadAllText(path);
                 coreSource = src;
-                int idxPlay = src.IndexOf("Iwasync_core.PlayURL(_MODE_STREAM, dir.videoURL);", StringComparison.Ordinal);
+                int idxPlay = src.IndexOf("Iwasync_core.PlayURL(", StringComparison.Ordinal);
                 if (idxPlay >= 0)
                 {
                     string tail = src.Substring(idxPlay, Math.Min(200, src.Length - idxPlay));
@@ -164,6 +164,40 @@ namespace AppleteaSystems.StageSyncSystem
             string runtimeSuiteSource = File.Exists(runtimeSuitePath) ? File.ReadAllText(runtimeSuitePath) : string.Empty;
             Check("Runtime Suite: SSSRuntimeVerificationSuite logs [SSS-RT] Ready in Start()",
                 runtimeSuiteSource.Contains("Debug.Log(\"[SSS-RT] Ready (Waiting for stage load...)\");"));
+
+            // 4c. ビルド時UI安全化・UnityVideoPlayerフォールバック・ランタイムURLオーバーライド回帰テスト
+            Check("Build UI Fix: StageSyncSystem_Editor uses Prefab-safe SyncDirectionSW",
+                !string.IsNullOrEmpty(editorSource) && editorSource.Contains("SyncDirectionSW(") && editorSource.Contains("PrefabUtility.IsPartOfPrefabInstance"));
+            Check("UnityPlayer Fallback: SSSCore.NetFallbackToUnityVideoPlayer and NetRequestUnityVideoPlayerFallback exist",
+                coreType.GetMethod("NetFallbackToUnityVideoPlayer", flags) != null &&
+                coreType.GetMethod("NetRequestUnityVideoPlayerFallback", flags) != null);
+            Check("UnityPlayer Fallback: SSSCore switches both YamaPlayer UnityVideoPlayer and IwaSync _MODE_VIDEO",
+                !string.IsNullOrEmpty(coreSource) && coreSource.Contains("VideoPlayerType.UnityVideoPlayer") && coreSource.Contains("_MODE_VIDEO"));
+            Check("Runtime URL Override: SSSCore.GetEffectiveVideoUrl / SetOverrideVideoUrl / ClearOverrideVideoUrl exist",
+                coreType.GetMethod("GetEffectiveVideoUrl", flags) != null &&
+                coreType.GetMethod("SetOverrideVideoUrl", flags) != null &&
+                coreType.GetMethod("ClearOverrideVideoUrl", flags) != null);
+            Type uiType = typeof(SSSUIController);
+            Check("Runtime URL Override UI: SSSUIController.OnUrlOverrideInputEndEdit and OnVideoFallbackToggleChanged exist",
+                uiType.GetMethod("OnUrlOverrideInputEndEdit", flags) != null &&
+                uiType.GetMethod("OnVideoFallbackToggleChanged", flags) != null);
+
+            string uiPath = Path.GetFullPath("Assets/Appletea's Item/Stage Sync System/v2.0.1/Script/SSSUIController.cs");
+            string uiSource = File.Exists(uiPath) ? File.ReadAllText(uiPath) : string.Empty;
+            Check("UI Resilience: StageSyncSystem_Editor uses Reference-First ResolveRef",
+                !string.IsNullOrEmpty(editorSource) && editorSource.Contains("ResolveRef<") && editorSource.Contains("ResolveDirectionSWRoot("));
+            Check("Manual Sort Fix: SetupRuntimeManualSorter creates template SortItem when Content has none",
+                !string.IsNullOrEmpty(editorSource) && editorSource.Contains("CreateDefaultSortItemTemplate("));
+            Check("UI Rebuild Fix: SSSUIController defers ManualSortDrawer SetActive",
+                uiSource.Contains("ApplyPendingManualSortDrawerState"));
+            Check("URL Override UI: SSSUIController.OnUrlOverrideCloseClicked exists",
+                uiType.GetMethod("OnUrlOverrideCloseClicked", flags) != null);
+            Check("URL Override UI: SSSUIController displays active custom URL in InputField",
+                uiSource.Contains("GetEffectiveVideoUrl(_urlOverrideTargetIndex)"));
+            Check("Beacon Assignment UI: SSSUIController.OnDelayCalculationTabChanged exists",
+                uiType.GetMethod("OnDelayCalculationTabChanged", flags) != null);
+            Check("Beacon Assignment UI: SetupBeaconAssignmentUI supports nested Slot/PlayerList containers",
+                !string.IsNullOrEmpty(editorSource) && editorSource.Contains("FindDescendantByName(secTrans, $\"SlotCard_"));
 
             // 5. 双方向クロックスキュー相殺 & 三角測量数学テスト
             int skewA = 120, skewB = -70, skewC = 10;
