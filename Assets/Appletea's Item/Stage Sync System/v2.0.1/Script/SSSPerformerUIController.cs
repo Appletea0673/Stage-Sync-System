@@ -1636,6 +1636,12 @@ namespace AppleteaSystems.StageSyncSystem
 
         private void UpdateSlideSwitchVisual(Toggle toggle, bool isOn)
         {
+            if (_mainUIController != null)
+            {
+                _mainUIController.UpdateSlideSwitchVisual(toggle, isOn);
+                return;
+            }
+
             if (toggle == null) return;
 
             Transform slideBg = toggle.transform.Find("Toggle");

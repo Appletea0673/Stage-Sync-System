@@ -1284,6 +1284,9 @@ namespace AppleteaSystems.StageSyncSystem
             return CompareTransformHierarchy(a.transform, b.transform);
         }
 
+        /// <summary>
+        /// Note: Runtime/Editor parity with StageSyncSystem_Editor.CompareTransformHierarchy (verified by SSSAutomatedTestRunner).
+        /// </summary>
         private int CompareTransformHierarchy(Transform a, Transform b)
         {
             if (ReferenceEquals(a, b)) return 0;
@@ -1496,7 +1499,7 @@ namespace AppleteaSystems.StageSyncSystem
             }
         }
 
-        private void UpdateSlideSwitchVisual(Toggle toggle, bool isOn)
+        public void UpdateSlideSwitchVisual(Toggle toggle, bool isOn)
         {
             if (toggle == null) return;
 

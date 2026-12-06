@@ -522,7 +522,7 @@ namespace AppleteaSystems.StageSyncSystem
             set => _playingObjectIndex = value;
         }
 
-        #region Debug Telemetry Accessors (Removable after testing)
+        #region Debug Telemetry Accessors
 
         public int StageStartServerTime => _stageStartServerTime;
         public int BaseSystemDelayMs => BaseSystemDelay;
@@ -2986,6 +2986,9 @@ namespace AppleteaSystems.StageSyncSystem
             }
         }
 
+        /// <summary>
+        /// Note: Runtime/Editor parity with StageSyncSystem_Editor.IsProtectedSystemObject (verified by SSSAutomatedTestRunner).
+        /// </summary>
         private bool IsProtectedSystemObject(GameObject obj)
         {
             if (obj == null) return true;

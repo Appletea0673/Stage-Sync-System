@@ -41,6 +41,10 @@ namespace AppleteaSystems.StageSyncSystem
             Check("Zero-Overhead: SSSCore has no LateUpdate()", coreType.GetMethod("LateUpdate", flags) == null);
             Check("Zero-Overhead: SSSCore has no FixedUpdate()", coreType.GetMethod("FixedUpdate", flags) == null);
             Check("Zero-Overhead: SSSCore has PollLoadingReadyState()", coreType.GetMethod("PollLoadingReadyState", flags) != null);
+            Check("Runtime/Editor Parity: SSSUIController.CompareTransformHierarchy exists", typeof(SSSUIController).GetMethod("CompareTransformHierarchy", flags) != null);
+            Check("Runtime/Editor Parity: StageSyncSystem_Editor.CompareTransformHierarchy exists", typeof(StageSyncSystem_Editor).GetMethod("CompareTransformHierarchy", flags) != null);
+            Check("Runtime/Editor Parity: SSSCore.IsProtectedSystemObject exists", coreType.GetMethod("IsProtectedSystemObject", flags) != null);
+            Check("Runtime/Editor Parity: StageSyncSystem_Editor.IsProtectedSystemObject exists", typeof(StageSyncSystem_Editor).GetMethod("IsProtectedSystemObject", flags) != null);
 
             // 2. Load/Play 分離 API & 診断プロパティ存在確認
             Check("Load/Play Split: SSSCore.IsLoadedStandby exists", coreType.GetProperty("IsLoadedStandby", flags) != null);
