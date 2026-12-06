@@ -72,4 +72,13 @@
 
 ## 4. Before / After 比較（Phase 4 で記入）
 
-（Phase 4 完了時に実測値を追記）
+- **Phase 4 完了時点の実測値**:
+  - `SSSCore.cs`: 3,647 行
+  - `SSSUIController.cs`: 2,309 行
+  - `SSSPerformerUIController.cs`: 1,677 行
+  - `StageSyncSystem_Editor.cs`: 750 行（他 3 ファイルへ責務分割: `SSSEditor_DirectionSync.cs` / `SSSEditor_UIBinding.cs` / `SSSEditor_BuildPipeline.cs`）
+- **静的検証 (`tools\verify_unity_compile.ps1`)**: `13 Passed, 0 Failed`（終了コード 0）
+- **残作業（Unity Editor / 実機確認）**:
+  1. `Tools > Stage Sync System > Maintenance > Check Prefab & Scene Health` の実行
+  2. `Tools > Stage Sync System > Run Automated Verification Tests` の実行
+  3. `docs/12_V3_SMOKE_TEST_CHECKLIST.md` に基づく 1P/2P/3P スモークテストの実施

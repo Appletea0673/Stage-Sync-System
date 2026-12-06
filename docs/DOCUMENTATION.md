@@ -119,3 +119,33 @@ v2.0.1 では動画の読み込みと再生開始を明確に分離していま�
 - **オフライン実コンパイル & ログ検証ツール**:
   - `tools/verify_unity_compile.ps1`: Unity 同梱 Roslyn (`csc.dll`) を用いた Runtime / Editor / 4定義マトリクス実コンパイルおよび UdonSharp 静的ガードを一括検証します。
   - `tools/parse_unity_editor_log.ps1`: Unity `Editor.log` 末尾のコンパイル結果・エラー・例外を抽出します。
+
+
+---
+
+## 1.2 Editor スクリプト分割構成と検証ツール (`v2.0.1/Editor/`・`tools/`)
+
+- **Editor スクリプト（4 ファイル分割 + 保守ツール）**:
+  - `StageSyncSystem_Editor.cs`: コア Inspector・システム検出・共通ヘルパー
+  - `SSSEditor_DirectionSync.cs`: `DirectionObject` スキャン・配列同期・UI テンプレート複製
+  - `SSSEditor_UIBinding.cs`: `SSSUIController` / `SSSPerformerUIController` への UI 自動結線
+  - `SSSEditor_BuildPipeline.cs`: `IVRCSDKBuildRequestedCallback` / `IPreprocessBuildWithReport`（ビルド時非破壊検証）
+  - `SSSEditor_AssetHealthMaintenance.cs`: `Tools > Stage Sync System > Maintenance` 配下の Prefab/Scene 健全性チェック・修復メニュー
+  - `SSSAutomatedTestRunner.cs`: `Tools > Stage Sync System > Run Automated Verification Tests`（単体・契約・Prefab 検証）
+- **検証スクリプト (`tools/`)**:
+  - `tools/verify_unity_compile.ps1`: Runtime / Editor Roslyn コンパイル、4-define マトリクス、UdonSharp 静的規約、Editor 非破壊規約の計 13 項目を検証します。
+
+---
+
+## 4. v3.0 追加機能（URL Override・Fallback・構造化ログ）
+
+- **Minimal URL Override / Video Fallback**: 演者・運営が再生前に一時的な動画 URL を上書き（Default / Custom）またはフォールバック再生できる UI 結線を追加しました。
+- **Beacon Assignment**: 代表 3 名のビーコン割当と Slot 表示の整合性を維持します。
+- **構造化ログ (`SSSCore.EnableStructuredLog`)**: `SSSCore` の `EnableStructuredLog` を有効化すると、`[SSS][Event]` 形式で状態遷移・セッション・遅延計測イベントを出力します（デフォルト無効）。
+
+---
+
+## 7. v3.0 移行・互換性ポリシー
+
+- 既存の `v2.0.1/` シーン・Prefab 配置を維持したまま、外部挙動を保って内部構造を整理しています。
+- ネットワーク同期の不変条件（`[UdonSynced]` Owner-Only 書き込み原則と現行例外）は `AGENTS.md` §2.1 を正本とします。

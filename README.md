@@ -127,12 +127,20 @@ Assets/Appletea's Item/Stage Sync System/v2.0/
 - 安定した同期精度を確保するため、**演者側は有線LANなどPING変動の少ない安定した通信環境での利用を強く推奨**
 - 演者の回線が極端に乱高下する場合は、メインUIのトグル操作により固定オフセットを適用する **Fallbackモード** での運用を推奨
 
-詳細な技術解説・アルゴリズム仕様については **[DOCUMENTATION.md](DOCUMENTATION.md)** を参照
+詳細な技術解説・アルゴリズム仕様については **[docs/DOCUMENTATION.md](docs/DOCUMENTATION.md)** および **[docs/README.md](docs/README.md)** を参照
+
+## 設計原則（v3.0）
+- **Zero-Overhead Event-Driven**: `SSSCore` は `Update()` / `LateUpdate()` / `FixedUpdate()` を一切持たず、`SendCustomEventDelayedSeconds` とネットワークイベントのみで動作します。
+- **Non-Destructive Editor**: `StageSyncSystem_Editor` 系スクリプトは既存の UI 階層・RectTransform・スタイルを上書き・自動破壊しません。
 
 ## 利用規約
 - MIT License
 
 ## 更新履歴
+- **v3.0 (開発中 / `v3.0` ブランチ)**
+  - **Minimal URL Override / Video Fallback UI**: 再生中の一時的な URL 上書き（Default / Custom）およびフォールバック再生に対応
+  - **Editor / Runtime 保守性向上**: `StageSyncSystem_Editor` を責務別に 4 ファイルへ分割し、`Tools > Stage Sync System > Maintenance` に Prefab/Scene 健全性チェックを追加
+  - **構造化ログ & テスト基盤**: `SSSCore.EnableStructuredLog`、Roslyn 13 項目静的検証（`tools\verify_unity_compile.ps1`）、および `SSSAutomatedTestRunner` を整備
 - **v2.0(2026/11/06 リリース)**
   - **動的遅延計算アルゴリズム**: 時計ズレ（クロックスキュー $\delta$）を吸収する双方向三角測量法を採用。追加で2人インスタンス用折半方式を実装
   - **読み込み状態監視・エラーハンドリング強化**: タイムアウト監視、観客・演者の読み込み状態の監視機能を追加。それに伴い、全員のロード確認が取れたらすぐに再生開始できる。加えてエラーによる再生キャンセル機構を追加(進行不能の回避策として、観客や演者の読み込みエラーを無視して上演開始できるオーバーライド機能（次回1回のみ/常時対応）も搭載)
