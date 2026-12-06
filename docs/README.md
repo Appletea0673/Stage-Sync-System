@@ -9,6 +9,8 @@
 | [10_REFACTORING_PLAN_v2.md](10_REFACTORING_PLAN_v2.md) | v3.0 リファクタリング実施計画書 |
 | [11_REFACTORING_BASELINE_AND_LOG.md](11_REFACTORING_BASELINE_AND_LOG.md) | リファクタリング前後のベースライン計測・実施ログ |
 | [12_V3_SMOKE_TEST_CHECKLIST.md](12_V3_SMOKE_TEST_CHECKLIST.md) | v3.0 スモークテストチェックリスト（1P/2P/3P） |
+| [13_DELAY_OPTIMIZATION_DESIGN.md](13_DELAY_OPTIMIZATION_DESIGN.md) | 遅延計算最適化 設計・計画書（物理モデル・方式A/B/C・測定基盤） |
+| [14_DELAY_OPTIMIZATION_TEST_CHECKLIST.md](14_DELAY_OPTIMIZATION_TEST_CHECKLIST.md) | 遅延最適化システム群 手動テスト・実験チェックリスト（Exp-0〜Exp-5） |
 
 ## Archived Documents (`docs/archive/`)
 

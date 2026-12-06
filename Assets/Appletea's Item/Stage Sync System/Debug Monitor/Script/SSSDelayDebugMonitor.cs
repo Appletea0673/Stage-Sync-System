@@ -2,12 +2,13 @@ using UdonSharp;
 using UnityEngine;
 using UnityEngine.UI;
 using VRC.SDK3.Data;
+using VRC.SDK3.Network;
 using VRC.SDKBase;
 
 namespace AppleteaSystems.StageSyncSystem
 {
     /// <summary>
-    /// 遅延時間補正検証用デバッグモニター（テスト①・テスト③用）
+    /// 遅延時間補正検証用デバッグモニター（APIプローブ、SimulationTimeサンプリング、構造化ログ、録画HUD）
     /// SSSCoreに対して片方向参照のみで動作し、検証完了後は本スクリプトとシーン上のGameObjectを削除するだけで完全に除去可能。
     /// </summary>
     [UdonBehaviourSyncMode(BehaviourSyncMode.None)]
@@ -15,17 +16,42 @@ namespace AppleteaSystems.StageSyncSystem
     {
         [SerializeField] private SSSCore _sssCore;
         [SerializeField] private Text _debugText;
-        [SerializeField] private float _uiUpdateInterval = 0.1f;
-        [SerializeField] private float _periodicLogInterval = 5.0f;
+        [SerializeField] private Image _syncFlashImage;
+        [SerializeField] private float _uiUpdateInterval = 0.05f;
+        [SerializeField] private float _probeLogInterval = 2.0f;
+        [SerializeField] private float _simSampleInterval = 0.15f;
+        [SerializeField] private float _shadowMethodBFixedLeadMs = 400f;
+
+        private const int SimBufferCapacity = 9;
+        private int[] _simSampleValuesMs = new int[SimBufferCapacity];
+        private int[] _simSampleTimesMs = new int[SimBufferCapacity];
+        private int _simSampleCount = 0;
+        private int _simSampleWriteIdx = 0;
 
         private float _lastUiUpdateTime = 0f;
+        private float _lastProbeLogTime = -999f;
+        private float _lastSimSampleTime = -999f;
         private bool _wasStageActive = false;
-        private float _stageActiveStartTime = 0f;
-        private bool _loggedAt02s = false;
-        private bool _loggedAt15s = false;
-        private float _lastPeriodicLogTime = 0f;
-        private int _lastLoggedNetworkDelay = -99999;
-        private int _lastKnownPairCount = -1;
+
+        private int _lastPolledSampleSeq = 0;
+        private float _lastLoggedEstDMs = -9999f;
+        private float _lastLoggedShadowEstDMs = -9999f;
+        private float _lastLoggedOffsetMs = -99999f;
+
+        private float _latestSimDelayMs = -1f;
+        private float _latestFinalDelayMs = -1f;
+        private int _latestRttMs = -1;
+        private float _latestRttVar = -1f;
+
+        private float _estLMs = -1f;
+        private float _estLIqrMs = 0f;
+        private int _estLSampleCount = 0;
+        private int _estLAgeMs = 0;
+
+        private float _shadowOffsetBMs = 0f;
+        private float _shadowOffsetCMs = 0f;
+
+        private float _fpsSmoothed = 60f;
 
         public SSSCore Core
         {
@@ -39,288 +65,281 @@ namespace AppleteaSystems.StageSyncSystem
             set => _debugText = value;
         }
 
+        public Image SyncFlashImage
+        {
+            get => _syncFlashImage;
+            set => _syncFlashImage = value;
+        }
+
         void Update()
         {
             if (_sssCore == null) return;
 
-            bool isStageActive = _sssCore.IsStagePlaying && !_sssCore.IsWaitingForReady;
+            float dt = Time.unscaledDeltaTime;
+            if (dt > 0.0001f)
+            {
+                _fpsSmoothed = Mathf.Lerp(_fpsSmoothed, 1f / dt, 0.1f);
+            }
+
+            bool isStageActive = _sssCore.IsStagePlaying && !_sssCore.IsWaitingForReady && !_sssCore.IsLoadedStandby;
             if (isStageActive && !_wasStageActive)
             {
                 _wasStageActive = true;
-                _stageActiveStartTime = Time.time;
-                _loggedAt02s = false;
-                _loggedAt15s = false;
-                _lastPeriodicLogTime = Time.time;
-                WriteTelemetryLog("StagePlaybackStart");
+                SampleApiProbes();
+                EmitStructuredDelayLog("StageStart", "-", 0, 0, 0f);
             }
             else if (!isStageActive && _wasStageActive)
             {
                 _wasStageActive = false;
-                WriteTelemetryLog("StagePlaybackEnd");
+                SampleApiProbes();
+                EmitStructuredDelayLog("StageEnd", "-", 0, 0, 0f);
             }
 
-            if (isStageActive)
+            // 上演中は一切のログ出力・サンプリングを行わない（負荷ゼロ原則）
+            if (!isStageActive)
             {
-                float elapsed = Time.time - _stageActiveStartTime;
-                if (!_loggedAt02s && elapsed >= 0.2f)
+                if (Time.time - _lastSimSampleTime >= _simSampleInterval)
                 {
-                    _loggedAt02s = true;
-                    WriteTelemetryLog("PostInitialSeek_0.2s");
+                    _lastSimSampleTime = Time.time;
+                    SampleApiProbes();
+                    UpdateShadowMethodBC();
                 }
-                if (!_loggedAt15s && elapsed >= 1.5f)
-                {
-                    _loggedAt15s = true;
-                    WriteTelemetryLog("PostDelayedForceSync_1.5s");
-                }
-                if (Time.time - _lastPeriodicLogTime >= _periodicLogInterval)
-                {
-                    _lastPeriodicLogTime = Time.time;
-                    WriteTelemetryLog("Periodic_5.0s");
-                }
-            }
 
-            DataDictionary pairDelays = _sssCore.UndirectedPairDelays;
-            int currentPairCount = pairDelays != null ? pairDelays.Count : 0;
-            int currentNetDelay = Mathf.RoundToInt(_sssCore.NetworkDelay * 1000f);
-            if (currentNetDelay != _lastLoggedNetworkDelay || currentPairCount != _lastKnownPairCount)
-            {
-                _lastLoggedNetworkDelay = currentNetDelay;
-                _lastKnownPairCount = currentPairCount;
-                WriteTelemetryLog("LatencyUpdated");
+                PollRawSamplesFromCore();
+
+                float estDMs = _sssCore.NetworkDelay * 1000f;
+                float shadowEstDMs = _sssCore.ShadowMethodADelaySeconds * 1000f;
+                if (Mathf.Abs(estDMs - _lastLoggedEstDMs) >= 0.5f || Mathf.Abs(shadowEstDMs - _lastLoggedShadowEstDMs) >= 0.5f)
+                {
+                    _lastLoggedEstDMs = estDMs;
+                    _lastLoggedShadowEstDMs = shadowEstDMs;
+                    EmitStructuredDelayLog("Estimate", "-", 0, 0, 0f);
+                }
+
+                float appliedOffsetMs = _sssCore.DebugAppliedOffsetSeconds * 1000f;
+                if (Mathf.Abs(appliedOffsetMs - _lastLoggedOffsetMs) >= 0.5f)
+                {
+                    _lastLoggedOffsetMs = appliedOffsetMs;
+                    EmitStructuredDelayLog("Apply", "-", 0, 0, 0f);
+                }
+
+                if (Time.time - _lastProbeLogTime >= _probeLogInterval)
+                {
+                    _lastProbeLogTime = Time.time;
+                    EmitStructuredDelayLog("Probe", "-", 0, 0, 0f);
+                }
             }
 
             if (Time.time - _lastUiUpdateTime >= _uiUpdateInterval)
             {
                 _lastUiUpdateTime = Time.time;
-                RefreshOverlayText();
+                RefreshOverlayText(isStageActive);
             }
         }
 
-        private float ComputeCircularDiffSeconds(float a, float b, float duration, bool isLooping)
+        private void SampleApiProbes()
         {
-            float diff = a - b;
-            if (isLooping && duration > 0.5f && !float.IsInfinity(duration))
+            _latestRttMs = Stats.RoundTripTime;
+            _latestRttVar = Stats.RoundTripVariance;
+
+            VRCPlayerApi targetPlayer = FindProbeTargetPlayer();
+            if (Utilities.IsValid(targetPlayer))
             {
-                float half = duration * 0.5f;
-                while (diff > half) diff -= duration;
-                while (diff < -half) diff += duration;
+                float simTime = Networking.SimulationTime(targetPlayer);
+                _latestSimDelayMs = (Time.realtimeSinceStartup - simTime) * 1000f;
+                _latestFinalDelayMs = Stats.FinalDelay(targetPlayer) * 1000f;
+
+                int nowServerMs = Networking.GetServerTimeInMilliseconds();
+                _simSampleValuesMs[_simSampleWriteIdx] = Mathf.RoundToInt(_latestSimDelayMs);
+                _simSampleTimesMs[_simSampleWriteIdx] = nowServerMs;
+                _simSampleWriteIdx = (_simSampleWriteIdx + 1) % SimBufferCapacity;
+                if (_simSampleCount < SimBufferCapacity) _simSampleCount++;
             }
-            return diff;
+            else
+            {
+                _latestSimDelayMs = -1f;
+                _latestFinalDelayMs = -1f;
+            }
         }
 
-        private void RefreshOverlayText()
+        private VRCPlayerApi FindProbeTargetPlayer()
         {
-            if (_debugText == null || _sssCore == null) return;
-
             VRCPlayerApi localPlayer = Networking.LocalPlayer;
-            string localInfo = Utilities.IsValid(localPlayer)
-                ? $"{localPlayer.playerId}:{localPlayer.displayName}"
-                : "Editor/None";
+            int localId = Utilities.IsValid(localPlayer) ? localPlayer.playerId : -1;
 
-            string roleStr = _sssCore.IsPerformer ? "<color=#00FFFF>Performer</color>" : "<color=#AAFFAA>Audience</color>";
-            string modeStr = _sssCore.IsCurrentlyUsingFallbackDelay()
-                ? "<color=#FFAA00>Fallback</color>"
-                : "<color=#00FF88>Operational</color>";
-
-            int totalPlayers = VRCPlayerApi.GetPlayerCount();
             DataList perfList = _sssCore.PerformerPlayerIds;
-            int perfCount = perfList != null ? perfList.Count : 0;
-
-            int netDelayMs = Mathf.RoundToInt(_sssCore.NetworkDelay * 1000f);
-            int baseSysMs = _sssCore.BaseSystemDelayMs;
-            int fallbackMs = _sssCore.AudienceDelaysMs;
-            float appliedOffsetMs = _sssCore.DebugAppliedOffsetSeconds * 1000f;
-
-            bool isStageActive = _sssCore.IsStagePlaying && !_sssCore.IsWaitingForReady && !_sssCore.IsLoadedStandby;
-            string stageStateStr = _sssCore.IsWaitingForReady
-                ? "<color=#FFFF00>Loading/Waiting</color>"
-                : (_sssCore.IsLoadedStandby
-                    ? "<color=#00DDFF>Ready (Standby)</color>"
-                    : (isStageActive ? "<color=#00FF88>Playing</color>" : "<color=#AAAAAA>Idle</color>"));
-
-            int beaconIdx = _sssCore.LocalBeaconIndex;
-            string beaconRoleStr = "None";
-            if (beaconIdx == 0)
+            if (perfList != null)
             {
-                beaconRoleStr = _sssCore.IsLocalForcedPerformerBeacon ? "<color=#D088FF>PerfBeacon(Slot1)</color>" : "Beacon#1";
-            }
-            else if (beaconIdx == 1)
-            {
-                beaconRoleStr = _sssCore.BeaconPlayerId1 >= 0 ? "Beacon(Slot2)" : "AutoBeacon#2";
-            }
-            else if (beaconIdx == 2)
-            {
-                beaconRoleStr = _sssCore.BeaconPlayerId2 >= 0 ? "Beacon(Slot3)" : "AutoBeacon#3";
-            }
-
-            float videoTime = _sssCore.DebugCurrentVideoTime;
-            float targetTime = _sssCore.DebugTargetStageVideoTime;
-            float unshiftedTime = _sssCore.DebugUnshiftedStageVideoTime;
-            float timelineTime = _sssCore.DebugCurrentTimelineTime;
-            float duration = _sssCore.DebugVideoDuration;
-            bool isLooping = _sssCore.DebugIsVideoLooping;
-
-            float videoShiftMs = isStageActive
-                ? ComputeCircularDiffSeconds(videoTime, unshiftedTime, duration, isLooping) * 1000f
-                : 0f;
-            float videoSeekErrMs = isStageActive
-                ? ComputeCircularDiffSeconds(videoTime, targetTime, duration, isLooping) * 1000f
-                : 0f;
-            float timelineDiffMs = isStageActive
-                ? ComputeCircularDiffSeconds(timelineTime, videoTime, duration, isLooping) * 1000f
-                : 0f;
-
-            string seekErrColor = Mathf.Abs(videoSeekErrMs) <= 20f ? "#00FF88" : (Mathf.Abs(videoSeekErrMs) <= 50f ? "#FFAA00" : "#FF5555");
-            string tlDiffColor = Mathf.Abs(timelineDiffMs) <= 20f ? "#00FF88" : (Mathf.Abs(timelineDiffMs) <= 50f ? "#FFAA00" : "#FF5555");
-
-            string text = "<b>[SSS Delay Telemetry - Test 1 & Test 3]</b>\n";
-            text += $"Local: {localInfo} | Role: {roleStr} | Mode: {modeStr} | Players: {totalPlayers} (Perf: {perfCount})\n";
-            text += "--------------------------------------------------------------------------------\n";
-            text += "<b>[Test 1: Internal Delay & Video/Timeline Sync]</b>\n";
-            text += $"CalcNetDelay: <b>{netDelayMs} ms</b> | BaseSysDelay: <b>{baseSysMs} ms</b> (TotalCalc: {netDelayMs + baseSysMs} ms | FallbackConst: {fallbackMs} ms)\n";
-            text += $"AppliedOffset: <b>{appliedOffsetMs:+0.0;-0.0;0.0} ms</b> | State: {stageStateStr} | Beacon: {beaconRoleStr}\n";
-            text += $"VideoTime: {videoTime:F3}s | TargetTime: {targetTime:F3}s | BaseStageTime: {unshiftedTime:F3}s | TLTime: {timelineTime:F3}s\n";
-            text += $"VideoShift(vs Base): <b>{videoShiftMs:+0.0;-0.0;0.0} ms</b> | ";
-            text += $"SeekErr(vs Target): <color={seekErrColor}><b>{videoSeekErrMs:+0.0;-0.0;0.0} ms</b></color> | ";
-            text += $"TimelineDiff(TL-Video): <color={tlDiffColor}><b>{timelineDiffMs:+0.0;-0.0;0.0} ms</b></color>\n";
-            text += "--------------------------------------------------------------------------------\n";
-            text += "<b>[Test 3: Pairwise Bidirectional Delay d(X->Y), d(Y->X) & Clock Skew δ]</b>\n";
-            text += BuildPairwiseSummaryString(true);
-
-            _debugText.text = text;
-        }
-
-        private string BuildPairwiseSummaryString(bool richText)
-        {
-            DataList knownPlayers = _sssCore.KnownPlayers;
-            DataDictionary directedMin = _sssCore.DirectedPairDelays;
-            DataDictionary directedRaw = _sssCore.DirectedPairRawDelays;
-            DataDictionary undirected = _sssCore.UndirectedPairDelays;
-            DataList perfList = _sssCore.PerformerPlayerIds;
-
-            if (knownPlayers == null || knownPlayers.Count < 2)
-            {
-                return "  (Waiting for 2+ players to measure pairwise latency...)\n";
-            }
-
-            string result = "";
-            int count = knownPlayers.Count;
-            int pairShown = 0;
-
-            for (int i = 0; i < count; i++)
-            {
-                int idA = knownPlayers[i].Int;
-                for (int j = i + 1; j < count; j++)
+                for (int i = 0; i < perfList.Count; i++)
                 {
-                    int idB = knownPlayers[j].Int;
-                    int x = idA < idB ? idA : idB;
-                    int y = idA < idB ? idB : idA;
-
-                    string keyXY = $"{x}_{y}";
-                    string keyYX = $"{y}_{x}";
-
-                    DataToken minXYToken = default;
-                    DataToken minYXToken = default;
-                    DataToken rawXYToken = default;
-                    DataToken rawYXToken = default;
-                    DataToken undirToken = default;
-
-                    bool hasXY = directedMin != null && directedMin.TryGetValue(keyXY, TokenType.Int, out minXYToken);
-                    bool hasYX = directedMin != null && directedMin.TryGetValue(keyYX, TokenType.Int, out minYXToken);
-                    bool hasRawXY = directedRaw != null && directedRaw.TryGetValue(keyXY, TokenType.Int, out rawXYToken);
-                    bool hasRawYX = directedRaw != null && directedRaw.TryGetValue(keyYX, TokenType.Int, out rawYXToken);
-                    bool hasUndir = undirected != null && undirected.TryGetValue(keyXY, TokenType.Int, out undirToken);
-
-                    if (!hasXY && !hasYX && !hasUndir) continue;
-
-                    string strXY = hasXY ? $"{minXYToken.Int}ms" : "--";
-                    if (hasRawXY) strXY += $"(raw:{rawXYToken.Int})";
-
-                    string strYX = hasYX ? $"{minYXToken.Int}ms" : "--";
-                    if (hasRawYX) strYX += $"(raw:{rawYXToken.Int})";
-
-                    string strBiAvg = hasUndir ? $"{undirToken.Int}ms" : "--";
-                    string strSkew = "--";
-                    if (hasXY && hasYX)
-                    {
-                        float skew = (minXYToken.Int - minYXToken.Int) * 0.5f;
-                        strSkew = $"{skew:+0.0;-0.0;0.0}ms";
-                    }
-
-                    bool xIsPerf = perfList != null && perfList.Contains(x);
-                    bool yIsPerf = perfList != null && perfList.Contains(y);
-                    string tagX = xIsPerf ? $"P{x}[Perf]" : $"P{x}";
-                    string tagY = yIsPerf ? $"P{y}[Perf]" : $"P{y}";
-
-                    if (richText)
-                    {
-                        result += $"  {tagX}<->{tagY}: d({x}->{y})={strXY} | d({y}->{x})={strYX} | <b>BiAvg={strBiAvg}</b> | <b>Skew(δ)={strSkew}</b>\n";
-                    }
-                    else
-                    {
-                        result += $"{tagX}<->{tagY}: d({x}->{y})={strXY}, d({y}->{x})={strYX}, BiAvg={strBiAvg}, Skew={strSkew} ; ";
-                    }
-
-                    pairShown++;
-                    if (richText && pairShown >= 6)
-                    {
-                        result += "  ...(see output_log.txt for full list)\n";
-                        return result;
-                    }
+                    int pid = perfList[i].Int;
+                    if (pid == localId) continue;
+                    VRCPlayerApi p = VRCPlayerApi.GetPlayerById(pid);
+                    if (Utilities.IsValid(p)) return p;
                 }
             }
 
-            if (pairShown == 0)
+            int count = VRCPlayerApi.GetPlayerCount();
+            if (count <= 1) return null;
+            VRCPlayerApi[] players = new VRCPlayerApi[count];
+            VRCPlayerApi.GetPlayers(players);
+            for (int i = 0; i < players.Length; i++)
             {
-                return "  (No pairwise latency packets recorded yet)\n";
+                if (Utilities.IsValid(players[i]) && players[i].playerId != localId)
+                {
+                    return players[i];
+                }
             }
-
-            return result;
+            return null;
         }
 
-        public void WriteTelemetryLog(string triggerReason)
+        private void UpdateShadowMethodBC()
         {
-            if (_sssCore == null) return;
+            if (_simSampleCount <= 0)
+            {
+                _estLMs = -1f;
+                _estLIqrMs = 0f;
+                _estLSampleCount = 0;
+                _estLAgeMs = 0;
+                _shadowOffsetBMs = 0f;
+                _shadowOffsetCMs = 0f;
+                return;
+            }
 
-            VRCPlayerApi localPlayer = Networking.LocalPlayer;
-            string localInfo = Utilities.IsValid(localPlayer)
-                ? $"{localPlayer.playerId}:{localPlayer.displayName}"
-                : "Editor/None";
+            int nowServerMs = Networking.GetServerTimeInMilliseconds();
+            int[] freshVals = new int[_simSampleCount];
+            int freshCount = 0;
+            int maxAge = 0;
+            for (int i = 0; i < _simSampleCount; i++)
+            {
+                int age = _sssCore.ComputeServerDeltaMs(nowServerMs, _simSampleTimesMs[i]);
+                if (age >= -5000 && age <= 60000)
+                {
+                    freshVals[freshCount++] = _simSampleValuesMs[i];
+                    if (age > maxAge) maxAge = age;
+                }
+            }
 
-            bool isStageActive = _sssCore.IsStagePlaying && !_sssCore.IsWaitingForReady;
-            float videoTime = _sssCore.DebugCurrentVideoTime;
-            float targetTime = _sssCore.DebugTargetStageVideoTime;
-            float unshiftedTime = _sssCore.DebugUnshiftedStageVideoTime;
-            float timelineTime = _sssCore.DebugCurrentTimelineTime;
-            float duration = _sssCore.DebugVideoDuration;
-            bool isLooping = _sssCore.DebugIsVideoLooping;
+            if (freshCount <= 0)
+            {
+                _estLMs = -1f;
+                _estLSampleCount = 0;
+                return;
+            }
 
+            _estLMs = _sssCore.ComputeMedianFromBuffer(freshVals, freshCount);
+            _estLIqrMs = _sssCore.ComputeIQRFromBuffer(freshVals, freshCount);
+            _estLSampleCount = freshCount;
+            _estLAgeMs = maxAge;
+
+            if (_sssCore.IsPerformer)
+            {
+                _shadowOffsetBMs = _shadowMethodBFixedLeadMs;
+                _shadowOffsetCMs = _sssCore.BaseSystemDelayMs + (_sssCore.ShadowMethodADelaySeconds * 1000f);
+            }
+            else
+            {
+                _shadowOffsetBMs = _shadowMethodBFixedLeadMs - _estLMs;
+
+                float perfLeadMs = _sssCore.BaseSystemDelayMs;
+                DataList perfList = _sssCore.PerformerPlayerIds;
+                if (perfList != null && perfList.Count > 0)
+                {
+                    int[] leads = new int[perfList.Count];
+                    int leadCount = 0;
+                    for (int i = 0; i < perfList.Count; i++)
+                    {
+                        float dPerf = _sssCore.EstimatePlayerServerDelayMs(perfList[i].Int);
+                        if (dPerf >= 0f)
+                        {
+                            leads[leadCount++] = Mathf.RoundToInt(_sssCore.BaseSystemDelayMs + dPerf);
+                        }
+                    }
+                    if (leadCount > 0)
+                    {
+                        perfLeadMs = _sssCore.ComputeMedianFromBuffer(leads, leadCount);
+                    }
+                }
+                _shadowOffsetCMs = perfLeadMs - _estLMs;
+            }
+        }
+
+        private void PollRawSamplesFromCore()
+        {
+            int currentSeq = _sssCore.RecentSampleSeq;
+            int cap = _sssCore.RecentSampleRingCapacity;
+            if (currentSeq <= _lastPolledSampleSeq || cap <= 0) return;
+
+            int startSeq = Mathf.Max(_lastPolledSampleSeq, currentSeq - cap);
+            for (int seq = startSeq; seq < currentSeq; seq++)
+            {
+                int slot = seq % cap;
+                int sId = _sssCore.GetRecentSampleSender(slot);
+                int rId = _sssCore.GetRecentSampleReceiver(slot);
+                int raw = _sssCore.GetRecentSampleRawMs(slot);
+                int filt = _sssCore.GetRecentSampleFilteredMedMs(slot);
+                float skew = _sssCore.GetRecentSampleSkewMs(slot);
+                EmitStructuredDelayLog("Sample", $"{sId}->{rId}", raw, filt, skew);
+            }
+            _lastPolledSampleSeq = currentSeq;
+        }
+
+        private string GetCurrentModeLabel()
+        {
+            if (_sssCore.IsCurrentlyUsingFallbackDelay()) return "Fallback";
+            if (_sssCore.DelayEstimatorMode == 1) return _sssCore.ShadowMethodAConfident ? "MethodA" : "Fallback";
+            return "Operational";
+        }
+
+        private void EmitStructuredDelayLog(string evName, string pairStr, int rawMs, int filtMs, float skewMs)
+        {
+            int serverMs = Networking.GetServerTimeInMilliseconds();
+            int localId = Utilities.IsValid(Networking.LocalPlayer) ? Networking.LocalPlayer.playerId : -1;
+            string roleStr = _sssCore.IsPerformer ? "Perf" : "Aud";
+            float estDMs = _sssCore.NetworkDelay * 1000f;
+            float estDAMs = _sssCore.ShadowMethodADelaySeconds * 1000f;
+            float offsetMs = _sssCore.DebugAppliedOffsetSeconds * 1000f;
+            float shadowOffAMs = _sssCore.DebugShadowMethodAOffsetSeconds * 1000f;
+            string modeStr = GetCurrentModeLabel();
+
+            Debug.Log(
+                $"[SSS-Delay] T={serverMs} Me={localId} Role={roleStr} Ev={evName} " +
+                $"Pair={pairStr} Raw={rawMs} Filtered={filtMs} Skew={skewMs:F1} " +
+                $"SimDelay={_latestSimDelayMs:F1} FinalDelay={_latestFinalDelayMs:F1} Rtt={_latestRttMs} RttVar={_latestRttVar:F2} " +
+                $"Est_d={estDMs:F1} Est_dA={estDAMs:F1} Est_L={_estLMs:F1} IQR={_sssCore.ShadowMethodAIqrMs:F1} " +
+                $"Samples={_sssCore.ShadowMethodAMinEdgeSamples} Age={_sssCore.ShadowMethodAAgeMs} " +
+                $"Offset={offsetMs:F1} ShadowOffsetA={shadowOffAMs:F1} ShadowOffsetB={_shadowOffsetBMs:F1} ShadowOffsetC={_shadowOffsetCMs:F1} " +
+                $"Mode={modeStr} FPS={_fpsSmoothed:F1}"
+            );
+        }
+
+        private void RefreshOverlayText(bool isStageActive)
+        {
+            if (_syncFlashImage != null)
+            {
+                float vt = _sssCore.DebugCurrentVideoTime;
+                bool flashOn = isStageActive && Mathf.Repeat(vt, 1.0f) < 0.035f;
+                _syncFlashImage.color = flashOn ? new Color(0f, 1f, 1f, 1f) : new Color(0.22f, 0.24f, 0.28f, 0.85f);
+            }
+
+            if (_debugText == null) return;
+
+            int serverMs = Networking.GetServerTimeInMilliseconds();
+            float videoMs = _sssCore.DebugCurrentVideoTime * 1000f;
             float appliedOffsetMs = _sssCore.DebugAppliedOffsetSeconds * 1000f;
-            float videoShiftMs = isStageActive
-                ? ComputeCircularDiffSeconds(videoTime, unshiftedTime, duration, isLooping) * 1000f
-                : 0f;
-            float videoSeekErrMs = isStageActive
-                ? ComputeCircularDiffSeconds(videoTime, targetTime, duration, isLooping) * 1000f
-                : 0f;
-            float timelineDiffMs = isStageActive
-                ? ComputeCircularDiffSeconds(timelineTime, videoTime, duration, isLooping) * 1000f
-                : 0f;
+            float shadowAMs = _sssCore.DebugShadowMethodAOffsetSeconds * 1000f;
+            string roleStr = _sssCore.IsPerformer ? "<color=#00FFFF>Perf</color>" : "<color=#AAFFAA>Aud</color>";
+            string modeStr = GetCurrentModeLabel();
+            string confStr = _sssCore.ShadowMethodAConfident ? "<color=#00FF88>OK</color>" : "<color=#FFAA00>LOW</color>";
 
-            string modeStr = _sssCore.IsCurrentlyUsingFallbackDelay() ? "Fallback" : "Operational";
-            string roleStr = _sssCore.IsPerformer ? "Performer" : "Audience";
-            int netDelayMs = Mathf.RoundToInt(_sssCore.NetworkDelay * 1000f);
-            int beaconIdx = _sssCore.LocalBeaconIndex;
+            string text = $"<b>[SSS Delay HUD]</b> Role:{roleStr} Mode:<b>{modeStr}</b> FPS:<b>{_fpsSmoothed:F1}</b>\n";
+            text += $"ServerT: <b>{serverMs} ms</b> | VideoT: <b>{videoMs:F0} ms</b> | Offset: <b>{appliedOffsetMs:+0.0;-0.0;0.0} ms</b>\n";
+            text += $"SimDelay: <b>{_latestSimDelayMs:F1} ms</b> (Med9:{_estLMs:F1} IQR:{_estLIqrMs:F1} N:{_estLSampleCount}) | FinalDelay: <b>{_latestFinalDelayMs:F1} ms</b>\n";
+            text += $"RTT: <b>{_latestRttMs} ms</b> | RttVar: <b>{_latestRttVar:F2}</b> | Outliers:{_sssCore.DirectedOutlierCount} SkewAnom:{_sssCore.ClockSkewAnomalyCount} RejRPC:{_sssCore.RejectedLatencyRpcCount}\n";
+            text += $"Est_d(Min3): <b>{_sssCore.NetworkDelay * 1000f:F1} ms</b> | Est_dA(Med9): <b>{_sssCore.ShadowMethodADelaySeconds * 1000f:F1} ms</b> (IQR:{_sssCore.ShadowMethodAIqrMs:F1} N:{_sssCore.ShadowMethodAMinEdgeSamples} Age:{_sssCore.ShadowMethodAAgeMs}ms Conf:{confStr})\n";
+            text += $"ShadowOffsets -> A:<b>{shadowAMs:+0.0;-0.0;0.0}</b> | B(F={_shadowMethodBFixedLeadMs:F0}):<b>{_shadowOffsetBMs:+0.0;-0.0;0.0}</b> | C:<b>{_shadowOffsetCMs:+0.0;-0.0;0.0}</b> ms";
 
-            Debug.Log(
-                $"[SSS-Debug-Test1] Trigger={triggerReason} | Local={localInfo} | Role={roleStr} | Mode={modeStr} | BeaconIdx={beaconIdx} | " +
-                $"CalcNetDelay={netDelayMs}ms | BaseSysDelay={_sssCore.BaseSystemDelayMs}ms | FallbackConst={_sssCore.AudienceDelaysMs}ms | " +
-                $"AppliedOffset={appliedOffsetMs:F1}ms | VideoShift={videoShiftMs:F1}ms | SeekErr={videoSeekErrMs:F1}ms | TimelineDiff={timelineDiffMs:F1}ms | " +
-                $"VideoTime={videoTime:F3}s | TargetTime={targetTime:F3}s | TLTime={timelineTime:F3}s"
-            );
-
-            Debug.Log(
-                $"[SSS-Debug-Test3] Trigger={triggerReason} | Local={localInfo} | Pairs: {BuildPairwiseSummaryString(false)}"
-            );
+            _debugText.text = text;
         }
     }
 }

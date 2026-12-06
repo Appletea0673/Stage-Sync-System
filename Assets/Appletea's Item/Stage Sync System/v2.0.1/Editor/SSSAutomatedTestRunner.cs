@@ -179,6 +179,21 @@ namespace AppleteaSystems.StageSyncSystem
                 Check("Latency Pure Math: ComputeMedianFromBuffer odd", Mathf.Approximately(tempCore.ComputeMedianFromBuffer(new int[] { 50, 10, 30 }, 3), 30f));
                 Check("Latency Pure Math: ComputeMedianFromBuffer even", Mathf.Approximately(tempCore.ComputeMedianFromBuffer(new int[] { 40, 10, 30, 20 }, 4), 25f));
                 Check("Latency Pure Math: ComputeMedianFromBuffer empty", Mathf.Approximately(tempCore.ComputeMedianFromBuffer(new int[0], 0), -1f));
+
+                // 4a-2. 遅延最適化システム（ラップアラウンド・IQR・信頼度・デフォルトShadowモード）
+                Check("DelayOpt Math: ComputeServerDeltaMs normal", tempCore.ComputeServerDeltaMs(1500, 1000) == 500);
+                Check("DelayOpt Math: ComputeServerDeltaMs negative", tempCore.ComputeServerDeltaMs(1000, 1500) == -500);
+                Check("DelayOpt Math: ComputeServerDeltaMs wraparound +100", tempCore.ComputeServerDeltaMs(int.MinValue + 52, int.MaxValue - 47) == 100);
+                Check("DelayOpt Math: ComputeServerDeltaMs wraparound -100", tempCore.ComputeServerDeltaMs(int.MaxValue - 47, int.MinValue + 52) == -100);
+                Check("DelayOpt Math: ComputeIQRFromBuffer empty == 0", Mathf.Approximately(tempCore.ComputeIQRFromBuffer(new int[0], 0), 0f));
+                Check("DelayOpt Math: ComputeIQRFromBuffer single == 0", Mathf.Approximately(tempCore.ComputeIQRFromBuffer(new int[] { 42 }, 1), 0f));
+                Check("DelayOpt Math: ComputeIQRFromBuffer {10,20,30,40} == 20", Mathf.Approximately(tempCore.ComputeIQRFromBuffer(new int[] { 10, 20, 30, 40 }, 4), 20f));
+                Check("DelayOpt Math: ComputeIQRFromBuffer {5,10,15,20,25} == 15", Mathf.Approximately(tempCore.ComputeIQRFromBuffer(new int[] { 5, 10, 15, 20, 25 }, 5), 15f));
+                Check("DelayOpt Confidence: pass", tempCore.EvaluateMethodAConfidencePure(3, 3, 20f, 5000));
+                Check("DelayOpt Confidence: low samples fail", !tempCore.EvaluateMethodAConfidencePure(3, 2, 20f, 5000));
+                Check("DelayOpt Confidence: high IQR fail", !tempCore.EvaluateMethodAConfidencePure(3, 3, 80f, 5000));
+                Check("DelayOpt Confidence: stale age fail", !tempCore.EvaluateMethodAConfidencePure(3, 3, 20f, 70000));
+                Check("DelayOpt Default: DelayEstimatorMode == 0 (Shadow)", tempCore.DelayEstimatorMode == 0);
             }
             finally
             {
@@ -258,6 +273,24 @@ namespace AppleteaSystems.StageSyncSystem
 
             Check("Observability: SSSCore.EnableStructuredLog property exists",
                 coreType.GetProperty("EnableStructuredLog", flags) != null);
+            Check("DelayOpt Contract: SSSCore uses NetworkCalling.CallingPlayer",
+                !string.IsNullOrEmpty(coreSource) && coreSource.Contains("NetworkCalling.CallingPlayer"));
+            Check("DelayOpt Contract: SSSCore cleans up player dictionaries on leave",
+                !string.IsNullOrEmpty(coreSource) && coreSource.Contains("RemovePlayerFromDelayDictionaries"));
+            Check("DelayOpt Contract: SSSCore uses wraparound-safe ComputeServerDeltaMs",
+                !string.IsNullOrEmpty(coreSource) && coreSource.Contains("ComputeServerDeltaMs"));
+
+            string monitorPath = Path.GetFullPath("Assets/Appletea's Item/Stage Sync System/Debug Monitor/Script/SSSDelayDebugMonitor.cs");
+            string monitorSource = File.Exists(monitorPath) ? File.ReadAllText(monitorPath) : string.Empty;
+            Check("DelayOpt Monitor: Probes Stats.RoundTripTime / RoundTripVariance / FinalDelay / SimulationTime",
+                monitorSource.Contains("Stats.RoundTripTime") && monitorSource.Contains("Stats.RoundTripVariance") &&
+                monitorSource.Contains("Stats.FinalDelay") && monitorSource.Contains("Networking.SimulationTime"));
+            Check("DelayOpt Monitor: Emits [SSS-Delay] structured log and has no mid-stage Periodic_5.0s",
+                monitorSource.Contains("[SSS-Delay]") && !monitorSource.Contains("Periodic_5.0s"));
+
+            string simSmoke = SSSEditor_DelaySimulatorV2.RunSimulationReport(50);
+            Check("DelayOpt Simulator v2: Generates 4 profiles and 5 methods",
+                !string.IsNullOrEmpty(simSmoke) && simSmoke.Contains("FixedFallback") && simSmoke.Contains("MethodC") && simSmoke.Contains("60P"));
 
             // 6b. Prefab シリアライズ互換スナップショット検証
             GameObject mainPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Appletea's Item/Stage Sync System/v2.0.1/Stage Sync System.prefab");
@@ -296,49 +329,9 @@ namespace AppleteaSystems.StageSyncSystem
         [MenuItem("Tools/Stage Sync System/Run Delay Optimization Simulation")]
         public static void RunDelayOptimizationSimulation()
         {
-            System.Random rng = new System.Random(20261204);
-            string[] profiles = { "Uniform Low-Latency (20ms)", "Mixed JP-US (20ms + 110ms)", "High-Jitter WiFi Performer" };
-            StringBuilder sb = new StringBuilder();
-            sb.AppendLine("# Stage Sync System Delay Optimization Simulation Report");
-            sb.AppendLine($"Timestamp: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
-            sb.AppendLine();
-            sb.AppendLine("| Profile | FixedFallback MAE (ms) | CurrentMin3 MAE (ms) | CandidateTrimmedMean MAE (ms) |");
-            sb.AppendLine("| :--- | ---: | ---: | ---: |");
-
-            for (int p = 0; p < profiles.Length; p++)
-            {
-                const int trials = 200;
-                double errFixed = 0, errMin3 = 0, errTrimmed = 0;
-
-                for (int t = 0; t < trials; t++)
-                {
-                    double truePerformerDelay = p == 2 ? 45.0 : 25.0;
-                    double jitterStd = p == 2 ? 22.0 : 4.0;
-
-                    double[] samples = new double[8];
-                    for (int s = 0; s < samples.Length; s++)
-                    {
-                        double u1 = 1.0 - rng.NextDouble();
-                        double u2 = 1.0 - rng.NextDouble();
-                        double z = Math.Sqrt(-2.0 * Math.Log(u1)) * Math.Sin(2.0 * Math.PI * u2);
-                        double spike = rng.NextDouble() < 0.1 ? 35.0 : 0.0;
-                        samples[s] = Math.Max(1.0, truePerformerDelay + z * jitterStd + spike);
-                    }
-
-                    errFixed += Math.Abs(110.0 - truePerformerDelay);
-                    double min3 = Math.Min(samples[5], Math.Min(samples[6], samples[7]));
-                    errMin3 += Math.Abs(min3 - truePerformerDelay);
-                    Array.Sort(samples);
-                    double trimmed = (samples[2] + samples[3] + samples[4] + samples[5]) / 4.0;
-                    errTrimmed += Math.Abs(trimmed - truePerformerDelay);
-                }
-
-                sb.AppendLine($"| {profiles[p]} | {errFixed / trials:F2} | {errMin3 / trials:F2} | {errTrimmed / trials:F2} |");
-            }
-
-            string report = sb.ToString();
+            string report = SSSEditor_DelaySimulatorV2.RunSimulationReport(1000);
             Debug.Log(report);
-            SSSAutomatedTestReportWindow.ShowReport("Delay Simulation Report", report);
+            SSSAutomatedTestReportWindow.ShowReport("Delay Simulation v2 Report", report);
         }
     }
 

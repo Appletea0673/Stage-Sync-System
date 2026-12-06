@@ -28,6 +28,7 @@ namespace AppleteaSystems.StageSyncSystem
 
         private static void TryAutoSetupInActiveScene()
         {
+            if (BuildPipeline.isBuildingPlayer) return;
             if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling || EditorApplication.isUpdating)
             {
                 EditorApplication.delayCall += TryAutoSetupInActiveScene;
@@ -180,7 +181,7 @@ namespace AppleteaSystems.StageSyncSystem
             RectTransform rootRect = rootObj.GetComponent<RectTransform>();
             if (rootRect != null)
             {
-                rootRect.sizeDelta = new Vector2(920f, 360f);
+                rootRect.sizeDelta = new Vector2(960f, 440f);
             }
 
             // 背景パネル
@@ -221,7 +222,22 @@ namespace AppleteaSystems.StageSyncSystem
             uiText.verticalOverflow = VerticalWrapMode.Overflow;
             uiText.supportRichText = true;
             uiText.color = Color.white;
-            uiText.text = "<b>[SSS Delay Telemetry - Test 1 & Test 3]</b>\nWaiting for runtime initialization...";
+            uiText.text = "<b>[SSS Delay HUD]</b>\nWaiting for runtime initialization...";
+
+            // 録画フレーム解析用シンクロフラッシュインジケータ（右上）
+            Transform flashTrans = rootObj.transform.Find("SyncFlashBox");
+            GameObject flashObj = flashTrans != null ? flashTrans.gameObject : new GameObject("SyncFlashBox");
+            flashObj.transform.SetParent(rootObj.transform, false);
+            RectTransform flashRect = flashObj.GetComponent<RectTransform>();
+            if (flashRect == null) flashRect = flashObj.AddComponent<RectTransform>();
+            flashRect.anchorMin = new Vector2(1f, 1f);
+            flashRect.anchorMax = new Vector2(1f, 1f);
+            flashRect.pivot = new Vector2(1f, 1f);
+            flashRect.anchoredPosition = new Vector2(-12f, -12f);
+            flashRect.sizeDelta = new Vector2(36f, 36f);
+            Image flashImage = flashObj.GetComponent<Image>();
+            if (flashImage == null) flashImage = flashObj.AddComponent<Image>();
+            flashImage.color = new Color(0.22f, 0.24f, 0.28f, 0.85f);
 
             SSSDelayDebugMonitor monitor = rootObj.GetComponent<SSSDelayDebugMonitor>();
             if (monitor == null && UdonSharpEditorUtility.GetUdonSharpProgramAsset(typeof(SSSDelayDebugMonitor)) != null)
@@ -240,8 +256,10 @@ namespace AppleteaSystems.StageSyncSystem
                 so.Update();
                 SerializedProperty propCore = so.FindProperty("_sssCore");
                 SerializedProperty propText = so.FindProperty("_debugText");
+                SerializedProperty propFlash = so.FindProperty("_syncFlashImage");
                 if (propCore != null) propCore.objectReferenceValue = core;
                 if (propText != null) propText.objectReferenceValue = uiText;
+                if (propFlash != null) propFlash.objectReferenceValue = flashImage;
                 so.ApplyModifiedProperties();
                 UdonSharpEditorUtility.CopyProxyToUdon(monitor);
                 EditorUtility.SetDirty(monitor);

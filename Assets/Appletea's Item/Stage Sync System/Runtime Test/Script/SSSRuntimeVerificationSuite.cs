@@ -178,6 +178,12 @@ namespace AppleteaSystems.StageSyncSystem
                 $"  [TRACE] LastAbortReason='{_sssCore.LastAbortReason}' | LastVideoError='{_sssCore.LastVideoErrorSummary}'";
 
             Debug.Log(summary);
+            Debug.Log(
+                $"[SSS-Delay] T={Networking.GetServerTimeInMilliseconds()} Me={localId} Role={(_sssCore.IsPerformer ? "Perf" : "Aud")} Ev=VerifySummary " +
+                $"ZeroPingPass={zeroPingPass} PostRecalcPass={postRecalcPass} " +
+                $"LoadingMax={_loadingMaxMs:F1} PlayStartMax={_playStartMaxMs:F1} SteadyMax={_playingSteadyMaxMs:F1} " +
+                $"Outliers={_sssCore.DirectedOutlierCount} SkewAnom={_sssCore.ClockSkewAnomalyCount} RejectedRpcs={_sssCore.RejectedLatencyRpcCount}"
+            );
             if (_overlayText != null)
             {
                 _overlayText.text = summary;
