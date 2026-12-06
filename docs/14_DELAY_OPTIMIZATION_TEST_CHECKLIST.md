@@ -9,20 +9,20 @@
 ## 1. 自動コンパイル・単体テスト
 
 - [ ] **T4-01 Roslyn コンパイル・静的チェック全パス (`tools\verify_unity_compile.ps1`)**:
-  * `powershell -ExecutionPolicy Bypass -File tools\verify_unity_compile.ps1` を実行し、全 13 項目が `[PASS]`（終了コード 0）になること。
-- [ ] **T4-02 Unity Editor 自動テスト全パス (`SSSAutomatedTestRunner`)**:
-  * Unity メニュー `Tools > Stage Sync System > Run Automated Verification Tests` を実行し、`DelayOpt` 関連テスト（`ComputeServerDeltaMs` ラップアラウンド、`ComputeIQRFromBuffer`、`EvaluateMethodAConfidencePure`、`DelayEstimatorMode == 0`、送信者認証、辞書クリーンアップ、Monitor/Simulator 契約）を含む全件がパスすること。
-- [ ] **T4-03 オフライン・シミュレータ v2 実行 (`Run Delay Optimization Simulation`)**:
-  * Unity メニュー `Tools > Stage Sync System > Run Delay Optimization Simulation` を実行し、4プロファイル×5方式（`FixedFallback` / `CurrentMin3` / `MethodA` / `MethodB` / `MethodC`）の MAE / P95 / P99 / Max / `>80ms` 件数レポートが出力されること。
+  * `powershell -ExecutionPolicy Bypass -File tools\verify_unity_compile.ps1` を実行し、全 14 項目が `[PASS]`（終了コード 0）になること。
+- [ ] **T4-02 Unity Editor 自動テスト全パス (`AutomatedVerificationTests`)**:
+  * Unity メニュー `Tools > Stage Sync System > Test > Run Automated Verification Tests` を実行し、`DelayOpt` 関連テスト（`ComputeServerDeltaMs` ラップアラウンド、`ComputeIQRFromBuffer`、`EvaluateMethodAConfidencePure`、`DelayEstimatorMode == 0`、送信者認証、辞書クリーンアップ、Monitor/Simulator 契約）を含む全件がパスし、`SSSReportWindow` に `0 Failed` で表示されること。
+- [ ] **T4-03 オフライン・シミュレータ v2 実行 (`DelaySimulation`)**:
+  * Unity メニュー `Tools > Stage Sync System > Test > Run Delay Optimization Simulation` を実行し、4プロファイル×5方式（`FixedFallback` / `CurrentMin3` / `MethodA` / `MethodB` / `MethodC`）の MAE / P95 / P99 / Max / `>80ms` 件数レポートが `SSSReportWindow` に出力されること。
 
 ---
 
 ## 2. Exp-0：APIプローブ + 最小測定環境（実機録画 1 回）
 
 - [ ] **T4-04 All-Intra 60fps テスト動画の生成**:
-  * `powershell -ExecutionPolicy Bypass -File tools\generate_sync_test_video.ps1` を実行し、`Temp\sss_sync_test_60fps_allintra.mp4`（60fps、全フレームキーフレーム、1秒ごと白フラッシュ、フレーム番号・PTS 焼き込み）が生成されること。
+  * `powershell -ExecutionPolicy Bypass -File tools\generate_sync_test_video.ps1` を実行し、`Temp\sss_sync_test_60fps_allintra.mp4`（60fps、全フレームキーフレーム、1秒ごと白フラッシュ、12bit バイナリフレームカウンタバー描画）が生成されること。
 - [ ] **T4-05 HUD & Runtime Verification Suite の配置**:
-  * Unity メニュー `Tools > Stage Sync System > Setup Delay Debug Monitor (Test 1 & 3)` および `Create Runtime Verification Suite in Scene` を実行し、録画画角内に HUD と `SyncFlashBox` が表示されること。
+  * Unity メニュー `Tools > Stage Sync System > Test > Setup Delay Measurement HUD` および `Tools > Stage Sync System > Test > Setup Runtime Verification Suite` を実行し、録画画角内に HUD と `SyncFlashBox` が表示されること（`InitializeOnLoad` 自動配置は廃止済み。削除は `Remove Delay Measurement HUD` / `Remove Runtime Verification Suite` を使用）。
 - [ ] **T4-06 VRChat 実機 API プローブ確認**:
   * 2人以上で VRChat に入り、`[SSS Delay HUD]` と `output_log_*.txt` の `[SSS-Delay] Ev=Probe` において `SimDelay`（`Networking.SimulationTime` 差分）、`FinalDelay`（`Stats.FinalDelay`）、`Rtt`（`Stats.RoundTripTime`）、`RttVar`（`Stats.RoundTripVariance`）が有効値で記録されること。
   * **上演中負荷ゼロ確認**: `StageStart`〜`StageEnd` 間に `[SSS-Delay]` ログが 0 件、`[SSS-RT-SUMMARY]` の `ZeroPlaybackPing: PASS` であること。
