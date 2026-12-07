@@ -79,6 +79,16 @@ namespace AppleteaSystems.StageSyncSystem
             trigSO.ApplyModifiedPropertiesWithoutUndo();
             UdonSharpEditorUtility.CopyProxyToUdon(trigger);
 
+            SSSDelayDebugMonitor monitor = Object.FindObjectOfType<SSSDelayDebugMonitor>(true);
+            if (monitor != null)
+            {
+                SerializedObject monSO = new SerializedObject(monitor);
+                monSO.Update();
+                monSO.FindProperty("_mechanicalTrigger").objectReferenceValue = trigger;
+                monSO.ApplyModifiedPropertiesWithoutUndo();
+                UdonSharpEditorUtility.CopyProxyToUdon(monitor);
+            }
+
             if (trigGO.scene.IsValid()) EditorSceneManager.MarkSceneDirty(trigGO.scene);
             Selection.activeGameObject = dirObjGO;
             Debug.Log(

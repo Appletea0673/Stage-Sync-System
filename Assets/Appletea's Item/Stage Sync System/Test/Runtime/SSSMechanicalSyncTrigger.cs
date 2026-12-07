@@ -34,6 +34,17 @@ namespace AppleteaSystems.StageSyncSystem
 
         public int TimeSourceMode => _timeSourceMode;
 
+        public void SetTimeSourceMode(int mode)
+        {
+            if (_wasSessionActive) return;
+            _timeSourceMode = mode == 1 ? 1 : 0;
+        }
+
+        public bool IsCalibrationDirectionPlaying()
+        {
+            return IsTargetDirectionActive();
+        }
+
         public bool ShouldFireForVideoTimePure(float videoTime, float intervalSeconds, int lastFiredBucket)
         {
             if (videoTime < 0f || intervalSeconds <= 0.05f) return false;

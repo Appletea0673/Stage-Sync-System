@@ -4114,6 +4114,20 @@ namespace AppleteaSystems.StageSyncSystem
         // 演者が不在の場合: 全員 0秒 (遅延計測・オフセット補正を省略)
         // Fallback 時 (Forced Fallback 有効、1人インスタンス、または未計測): 演者 +AudienceDelays / 観客 0秒
         // Operational 時: 演者 +(BaseSystemDelay + NetworkDelay) / 観客 -NetworkDelay
+        public void SetDelayEstimatorMode(int mode)
+        {
+            if (_isStagePlaying || _isWaitingForReady || _isLoadedStandby) return;
+            int clamped = mode == 1 ? 1 : 0;
+            if (_delayEstimatorMode == clamped) return;
+            _delayEstimatorMode = clamped;
+            UpdateNetworkDelay();
+            ApplyOffset();
+            if (_uiController != null)
+            {
+                _uiController.RefreshDelayStatusUI();
+            }
+        }
+
         private float GetOffsetSeconds()
         {
             if (!HasActivePerformer())

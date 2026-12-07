@@ -280,6 +280,27 @@ namespace AppleteaSystems.StageSyncSystem
                 UnityEngine.Object.DestroyImmediate(tempTrigGO);
             }
 
+            Check("DelayOpt AutoRotate: SSSCore.SetDelayEstimatorMode exists",
+                coreType.GetMethod("SetDelayEstimatorMode", flags) != null);
+
+            GameObject tempMonGO = new GameObject("TempTest_SSSDelayDebugMonitor");
+            try
+            {
+                SSSDelayDebugMonitor tempMon = tempMonGO.AddComponent<SSSDelayDebugMonitor>();
+                Check("DelayOpt AutoRotate: Case 0 => Est=0, TimeSrc=0",
+                    tempMon.GetExpectedEstimatorModeForCasePure(0) == 0 && tempMon.GetExpectedTimeSourceForCasePure(0) == 0);
+                Check("DelayOpt AutoRotate: Case 1 => Est=0, TimeSrc=1",
+                    tempMon.GetExpectedEstimatorModeForCasePure(1) == 0 && tempMon.GetExpectedTimeSourceForCasePure(1) == 1);
+                Check("DelayOpt AutoRotate: Case 2 => Est=1, TimeSrc=1",
+                    tempMon.GetExpectedEstimatorModeForCasePure(2) == 1 && tempMon.GetExpectedTimeSourceForCasePure(2) == 1);
+                Check("DelayOpt AutoRotate: NextCase wraps 2 => 0",
+                    tempMon.GetNextCaseIndexPure(0) == 1 && tempMon.GetNextCaseIndexPure(1) == 2 && tempMon.GetNextCaseIndexPure(2) == 0);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(tempMonGO);
+            }
+
             // 6b. Prefab シリアライズ互換スナップショット検証
             GameObject mainPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Appletea's Item/Stage Sync System/v3.0/Stage Sync System.prefab");
             Check("Serialization Snapshot: Stage Sync System.prefab loads", mainPrefab != null);

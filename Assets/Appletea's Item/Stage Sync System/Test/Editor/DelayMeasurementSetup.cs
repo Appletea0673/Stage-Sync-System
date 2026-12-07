@@ -3,6 +3,7 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.UI;
+using VRC.SDK3.Components;
 using VRC.SDKBase;
 
 namespace AppleteaSystems.StageSyncSystem
@@ -37,11 +38,22 @@ namespace AppleteaSystems.StageSyncSystem
                 MonitorObjectName,
                 MonitorPrefabPath,
                 new Vector3(1.15f, 1.15f, 0.2f),
-                new Vector2(960f, 440f),
+                new Vector2(960f, 500f),
                 0.0012f,
                 "<b>[SSS Delay HUD]</b>\nWaiting for runtime initialization...",
                 out Text uiText
             );
+
+            RectTransform rootRect = rootObj.GetComponent<RectTransform>();
+            if (rootRect != null) rootRect.sizeDelta = new Vector2(960f, 500f);
+            if (rootObj.GetComponent<GraphicRaycaster>() == null) rootObj.AddComponent<GraphicRaycaster>();
+            if (rootObj.GetComponent<VRCUiShape>() == null) rootObj.AddComponent<VRCUiShape>();
+
+            if (uiText != null)
+            {
+                RectTransform textRect = uiText.GetComponent<RectTransform>();
+                if (textRect != null) textRect.offsetMin = new Vector2(16f, 56f);
+            }
 
             Transform flashTrans = rootObj.transform.Find("SyncFlashBox");
             GameObject flashObj = flashTrans != null ? flashTrans.gameObject : new GameObject("SyncFlashBox", typeof(RectTransform), typeof(Image));
@@ -75,15 +87,32 @@ namespace AppleteaSystems.StageSyncSystem
             var backing = UdonSharpEditorUtility.GetBackingUdonBehaviour(monitor);
             if (backing != null)
             {
-                backing.SyncMethod = Networking.SyncType.None;
+                backing.SyncMethod = Networking.SyncType.Manual;
             }
+
+            Button autoBtn = EnsureHudButton(rootObj.transform, "AutoRotateButton", "Auto: ON", new Vector2(16f, 12f), new Vector2(150f, 36f), out Text autoBtnText);
+            Button nextBtn = EnsureHudButton(rootObj.transform, "NextCaseButton", "Next Case", new Vector2(178f, 12f), new Vector2(150f, 36f), out _);
+            Button resetBtn = EnsureHudButton(rootObj.transform, "ResetCaseButton", "Reset (1/3)", new Vector2(340f, 12f), new Vector2(150f, 36f), out _);
+
+            if (backing != null)
+            {
+                UiEventWiringUtility.ConfigureButtonForUdon(autoBtn, backing, "OnToggleAutoRotateClicked");
+                UiEventWiringUtility.ConfigureButtonForUdon(nextBtn, backing, "OnNextTestCaseClicked");
+                UiEventWiringUtility.ConfigureButtonForUdon(resetBtn, backing, "OnResetTestCaseClicked");
+            }
+
+            SSSMechanicalSyncTrigger mechTrigger = Object.FindObjectOfType<SSSMechanicalSyncTrigger>(true);
 
             SerializedObject so = new SerializedObject(monitor);
             so.Update();
             so.FindProperty("_sssCore").objectReferenceValue = core;
+            if (mechTrigger != null) so.FindProperty("_mechanicalTrigger").objectReferenceValue = mechTrigger;
             if (uiText != null) so.FindProperty("_debugText").objectReferenceValue = uiText;
             if (flashImage != null) so.FindProperty("_syncFlashImage").objectReferenceValue = flashImage;
             if (videoFlashImage != null) so.FindProperty("_videoFlashImage").objectReferenceValue = videoFlashImage;
+            if (autoBtnText != null) so.FindProperty("_autoRotateButtonText").objectReferenceValue = autoBtnText;
+            if (nextBtn != null) so.FindProperty("_nextCaseButton").objectReferenceValue = nextBtn;
+            if (resetBtn != null) so.FindProperty("_resetCaseButton").objectReferenceValue = resetBtn;
             so.ApplyModifiedPropertiesWithoutUndo();
             UdonSharpEditorUtility.CopyProxyToUdon(monitor);
 
@@ -108,6 +137,43 @@ namespace AppleteaSystems.StageSyncSystem
             {
                 Debug.Log($"[SSSDelayDebugMonitor] Scene 上に '{MonitorObjectName}' は存在しません。");
             }
+        }
+
+        private static Button EnsureHudButton(Transform parent, string name, string label, Vector2 anchoredPos, Vector2 size, out Text labelText)
+        {
+            Transform existing = parent.Find(name);
+            GameObject btnGO = existing != null ? existing.gameObject : new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button));
+            if (existing == null) btnGO.transform.SetParent(parent, false);
+
+            RectTransform rt = btnGO.GetComponent<RectTransform>();
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.zero;
+            rt.pivot = Vector2.zero;
+            rt.anchoredPosition = anchoredPos;
+            rt.sizeDelta = size;
+
+            Image img = btnGO.GetComponent<Image>();
+            if (img != null) img.color = new Color(0.18f, 0.24f, 0.34f, 0.95f);
+
+            Transform txtTrans = btnGO.transform.Find("Text");
+            GameObject txtGO = txtTrans != null ? txtTrans.gameObject : new GameObject("Text", typeof(RectTransform), typeof(Text));
+            if (txtTrans == null) txtGO.transform.SetParent(btnGO.transform, false);
+
+            RectTransform txtRt = txtGO.GetComponent<RectTransform>();
+            txtRt.anchorMin = Vector2.zero;
+            txtRt.anchorMax = Vector2.one;
+            txtRt.offsetMin = Vector2.zero;
+            txtRt.offsetMax = Vector2.zero;
+
+            labelText = txtGO.GetComponent<Text>();
+            Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf") ?? Resources.GetBuiltinResource<Font>("Arial.ttf");
+            if (font != null) labelText.font = font;
+            labelText.fontSize = 18;
+            labelText.alignment = TextAnchor.MiddleCenter;
+            labelText.color = Color.white;
+            labelText.text = label;
+
+            return btnGO.GetComponent<Button>();
         }
     }
 }

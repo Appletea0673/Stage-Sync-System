@@ -8,20 +8,28 @@ using VRC.SDKBase;
 namespace AppleteaSystems.StageSyncSystem
 {
     /// <summary>
-    /// 遅延時間補正検証用デバッグモニター（APIプローブ、SimulationTimeサンプリング、構造化ログ、録画HUD）
+    /// 遅延時間補正検証用デバッグモニター（APIプローブ、SimulationTimeサンプリング、構造化ログ、録画HUD、自動ケース切替）
     /// SSSCoreに対して片方向参照のみで動作し、検証完了後は本スクリプトとシーン上のGameObjectを削除するだけで完全に除去可能。
     /// </summary>
-    [UdonBehaviourSyncMode(BehaviourSyncMode.None)]
+    [UdonBehaviourSyncMode(BehaviourSyncMode.Manual)]
     public class SSSDelayDebugMonitor : UdonSharpBehaviour
     {
         [SerializeField] private SSSCore _sssCore;
+        [SerializeField] private SSSMechanicalSyncTrigger _mechanicalTrigger;
         [SerializeField] private Text _debugText;
         [SerializeField] private Image _syncFlashImage;
         [SerializeField] private Image _videoFlashImage;
+        [SerializeField] private Text _autoRotateButtonText;
+        [SerializeField] private Button _nextCaseButton;
+        [SerializeField] private Button _resetCaseButton;
         [SerializeField] private float _uiUpdateInterval = 0.05f;
         [SerializeField] private float _probeLogInterval = 2.0f;
         [SerializeField] private float _simSampleInterval = 0.15f;
         [SerializeField] private float _shadowMethodBFixedLeadMs = 400f;
+
+        [UdonSynced] private int _syncedTestCaseIndex = 0; // 0=Exp1_TargetT_Min3, 1=Exp4A_VideoT_Min3, 2=Exp4B_VideoT_MethodA
+        [UdonSynced] private bool _syncedAutoRotateEnabled = true;
+        [UdonSynced] private int _syncedRunNumber = 1;
 
         private const int SimBufferCapacity = 9;
         private int[] _simSampleValuesMs = new int[SimBufferCapacity];
@@ -33,6 +41,8 @@ namespace AppleteaSystems.StageSyncSystem
         private float _lastProbeLogTime = -999f;
         private float _lastSimSampleTime = -999f;
         private bool _wasStageActive = false;
+        private float _stageStartTime = 0f;
+        private bool _wasCalibrationInSession = false;
 
         private int _lastPolledSampleSeq = 0;
         private float _lastLoggedEstDMs = -9999f;
@@ -78,6 +88,101 @@ namespace AppleteaSystems.StageSyncSystem
             set => _videoFlashImage = value;
         }
 
+        public int GetExpectedEstimatorModeForCasePure(int caseIndex)
+        {
+            return caseIndex == 2 ? 1 : 0;
+        }
+
+        public int GetExpectedTimeSourceForCasePure(int caseIndex)
+        {
+            return caseIndex == 0 ? 0 : 1;
+        }
+
+        public int GetNextCaseIndexPure(int currentCaseIndex)
+        {
+            return (currentCaseIndex + 1) % 3;
+        }
+
+        public string GetCaseNamePure(int caseIndex)
+        {
+            if (caseIndex == 0) return "Exp1_TargetT_Min3";
+            if (caseIndex == 1) return "Exp4A_VideoT_Min3";
+            if (caseIndex == 2) return "Exp4B_VideoT_MethodA";
+            return "Unknown";
+        }
+
+        void Start()
+        {
+            ApplyCurrentTestCase();
+            UpdateControlButtonsVisual(false);
+        }
+
+        public override void OnDeserialization()
+        {
+            ApplyCurrentTestCase();
+            bool isStageActive = _sssCore != null && _sssCore.IsStagePlaying && !_sssCore.IsWaitingForReady && !_sssCore.IsLoadedStandby;
+            UpdateControlButtonsVisual(isStageActive);
+        }
+
+        private void ApplyCurrentTestCase()
+        {
+            int estMode = GetExpectedEstimatorModeForCasePure(_syncedTestCaseIndex);
+            int timeSrc = GetExpectedTimeSourceForCasePure(_syncedTestCaseIndex);
+            if (_sssCore != null)
+            {
+                _sssCore.SetDelayEstimatorMode(estMode);
+            }
+            if (_mechanicalTrigger != null)
+            {
+                _mechanicalTrigger.SetTimeSourceMode(timeSrc);
+            }
+        }
+
+        private void UpdateControlButtonsVisual(bool isStageActive)
+        {
+            if (_autoRotateButtonText != null)
+            {
+                _autoRotateButtonText.text = _syncedAutoRotateEnabled ? "Auto: ON" : "Auto: OFF";
+            }
+            bool idle = !isStageActive && (_sssCore == null || (!_sssCore.IsWaitingForReady && !_sssCore.IsLoadedStandby));
+            if (_nextCaseButton != null) _nextCaseButton.interactable = idle;
+            if (_resetCaseButton != null) _resetCaseButton.interactable = idle;
+        }
+
+        public void OnToggleAutoRotateClicked()
+        {
+            if (!Utilities.IsValid(Networking.LocalPlayer)) return;
+            Networking.SetOwner(Networking.LocalPlayer, gameObject);
+            _syncedAutoRotateEnabled = !_syncedAutoRotateEnabled;
+            RequestSerialization();
+            bool isStageActive = _sssCore != null && _sssCore.IsStagePlaying && !_sssCore.IsWaitingForReady && !_sssCore.IsLoadedStandby;
+            UpdateControlButtonsVisual(isStageActive);
+        }
+
+        public void OnNextTestCaseClicked()
+        {
+            if (_sssCore != null && (_sssCore.IsStagePlaying || _sssCore.IsWaitingForReady || _sssCore.IsLoadedStandby)) return;
+            if (!Utilities.IsValid(Networking.LocalPlayer)) return;
+            Networking.SetOwner(Networking.LocalPlayer, gameObject);
+            _syncedTestCaseIndex = GetNextCaseIndexPure(_syncedTestCaseIndex);
+            _syncedRunNumber++;
+            ApplyCurrentTestCase();
+            RequestSerialization();
+            UpdateControlButtonsVisual(false);
+        }
+
+        public void OnResetTestCaseClicked()
+        {
+            if (_sssCore != null && (_sssCore.IsStagePlaying || _sssCore.IsWaitingForReady || _sssCore.IsLoadedStandby)) return;
+            if (!Utilities.IsValid(Networking.LocalPlayer)) return;
+            Networking.SetOwner(Networking.LocalPlayer, gameObject);
+            _syncedTestCaseIndex = 0;
+            _syncedRunNumber = 1;
+            ApplyCurrentTestCase();
+            RequestSerialization();
+            UpdateControlButtonsVisual(false);
+        }
+
         void Update()
         {
             if (_sssCore == null) return;
@@ -93,6 +198,9 @@ namespace AppleteaSystems.StageSyncSystem
             if (isStageActive && !_wasStageActive)
             {
                 _wasStageActive = true;
+                _stageStartTime = Time.time;
+                _wasCalibrationInSession = _mechanicalTrigger == null || _mechanicalTrigger.IsCalibrationDirectionPlaying();
+                UpdateControlButtonsVisual(true);
                 SampleApiProbes();
                 EmitStructuredDelayLog("StageStart", "-", 0, 0, 0f);
             }
@@ -101,6 +209,15 @@ namespace AppleteaSystems.StageSyncSystem
                 _wasStageActive = false;
                 SampleApiProbes();
                 EmitStructuredDelayLog("StageEnd", "-", 0, 0, 0f);
+
+                if (_syncedAutoRotateEnabled && Networking.IsOwner(gameObject) && (Time.time - _stageStartTime >= 2.0f) && _wasCalibrationInSession)
+                {
+                    _syncedTestCaseIndex = GetNextCaseIndexPure(_syncedTestCaseIndex);
+                    _syncedRunNumber++;
+                    ApplyCurrentTestCase();
+                    RequestSerialization();
+                }
+                UpdateControlButtonsVisual(false);
             }
 
             // 上演中は一切のログ出力・サンプリングを行わない（負荷ゼロ原則）
@@ -352,9 +469,12 @@ namespace AppleteaSystems.StageSyncSystem
             float targetMs = _sssCore.DebugTargetStageVideoTime * 1000f;
             float videoMs = _sssCore.DebugCurrentVideoTime * 1000f;
             float seekErrMs = ComputeSeekErrMs(isStageActive);
+            int timeSrc = GetExpectedTimeSourceForCasePure(_syncedTestCaseIndex);
+            int estMode = GetExpectedEstimatorModeForCasePure(_syncedTestCaseIndex);
 
             Debug.Log(
                 $"[SSS-Delay] T={serverMs} Me={localId} Role={roleStr} Ev={evName} " +
+                $"Case={_syncedTestCaseIndex} CaseName={GetCaseNamePure(_syncedTestCaseIndex)} TimeSrc={(timeSrc == 0 ? "TargetT" : "VideoT")} EstMode={(estMode == 1 ? "MethodA" : "LegacyMin3")} Run={_syncedRunNumber} AutoRot={(_syncedAutoRotateEnabled ? "ON" : "OFF")} " +
                 $"Pair={pairStr} Raw={rawMs} Filtered={filtMs} Skew={skewMs:F1} " +
                 $"SimDelay={_latestSimDelayMs:F1} FinalDelay={_latestFinalDelayMs:F1} Rtt={_latestRttMs} RttVar={_latestRttVar:F2} " +
                 $"Est_d={estDMs:F1} Est_dA={estDAMs:F1} Est_L={_estLMs:F1} IQR={_sssCore.ShadowMethodAIqrMs:F1} " +
@@ -379,8 +499,10 @@ namespace AppleteaSystems.StageSyncSystem
             string modeStr = GetCurrentModeLabel();
             string confStr = _sssCore.ShadowMethodAConfident ? "<color=#00FF88>OK</color>" : "<color=#FFAA00>LOW</color>";
             string seekErrColor = Mathf.Abs(seekErrMs) <= 20f ? "#00FF88" : (Mathf.Abs(seekErrMs) <= 50f ? "#FFAA00" : "#FF5555");
+            string caseName = GetCaseNamePure(_syncedTestCaseIndex);
 
-            string text = $"<b>[SSS Delay HUD]</b> Role:{roleStr} Mode:<b>{modeStr}</b> FPS:<b>{_fpsSmoothed:F1}</b> (Flash: Cyan=TargetT / Yellow=VideoT)\n";
+            string text = $"<b>[SSS Delay HUD]</b> <color=#FFD700>Case [{_syncedTestCaseIndex + 1}/3] {caseName}</color> | Run:<b>#{_syncedRunNumber}</b> | AutoRot:<b>{(_syncedAutoRotateEnabled ? "ON" : "OFF")}</b>\n";
+            text += $"Role:{roleStr} Mode:<b>{modeStr}</b> FPS:<b>{_fpsSmoothed:F1}</b> (Flash: Cyan=TargetT / Yellow=VideoT)\n";
             text += $"ServerT: <b>{serverMs} ms</b> | TargetT: <b>{targetMs:F0} ms</b> | VideoT: <b>{videoMs:F0} ms</b> | SeekErr: <color={seekErrColor}><b>{seekErrMs:+0.0;-0.0;0.0} ms</b></color>\n";
             text += $"Offset: <b>{appliedOffsetMs:+0.0;-0.0;0.0} ms</b> | SimDelay: <b>{_latestSimDelayMs:F1} ms</b> (Med9:{_estLMs:F1} IQR:{_estLIqrMs:F1} N:{_estLSampleCount}) | FinalDelay: <b>{_latestFinalDelayMs:F1} ms</b>\n";
             text += $"RTT: <b>{_latestRttMs} ms</b> | RttVar: <b>{_latestRttVar:F2}</b> | Outliers:{_sssCore.DirectedOutlierCount} SkewAnom:{_sssCore.ClockSkewAnomalyCount} RejRPC:{_sssCore.RejectedLatencyRpcCount}\n";

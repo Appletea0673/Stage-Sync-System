@@ -49,6 +49,7 @@ $offA = New-Object System.Collections.Generic.List[double]
 $offB = New-Object System.Collections.Generic.List[double]
 $offC = New-Object System.Collections.Generic.List[double]
 $seekErrs = New-Object System.Collections.Generic.List[double]
+$caseEvents = @{}
 
 $inStage = $false
 $midStageLogCount = 0
@@ -70,6 +71,11 @@ foreach ($line in $delayLines) {
     if ($line -match "ShadowOffsetB=([-\d\.]+)") { $offB.Add([double]$Matches[1]) }
     if ($line -match "ShadowOffsetC=([-\d\.]+)") { $offC.Add([double]$Matches[1]) }
     if ($line -match "SeekErr=([-\d\.]+)") { $seekErrs.Add([double]$Matches[1]) }
+    if ($line -match "CaseName=([^\s]+)") {
+        $cName = $Matches[1]
+        if (-not $caseEvents.ContainsKey($cName)) { $caseEvents[$cName] = 0 }
+        $caseEvents[$cName]++
+    }
 }
 
 $report = @()
@@ -92,6 +98,14 @@ $report += "- ``ShadowOffsetA`` (ms): $(Get-MetricStats $offA.ToArray())"
 $report += "- ``ShadowOffsetB`` (ms): $(Get-MetricStats $offB.ToArray())"
 $report += "- ``ShadowOffsetC`` (ms): $(Get-MetricStats $offC.ToArray())"
 $report += "- ``SeekErr`` (VideoT - TargetT, ms): $(Get-MetricStats $seekErrs.ToArray())"
+
+if ($caseEvents.Count -gt 0) {
+    $report += ""
+    $report += "## Case-by-Case Event Counts"
+    foreach ($k in ($caseEvents.Keys | Sort-Object)) {
+        $report += "- ``$k``: $($caseEvents[$k]) events"
+    }
+}
 
 if ($rtSummaryLines.Count -gt 0) {
     $report += ""

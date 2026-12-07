@@ -14,6 +14,7 @@
 | [15_EDITOR_REFACTORING_PLAN.md](15_EDITOR_REFACTORING_PLAN.md) | Editor リファクタリング設計・計画書（Setup / Build / Shared / Maintenance / Test） |
 | [16_EDITOR_REFACTORING_MIGRATION_AND_TEST_CHECKLIST.md](16_EDITOR_REFACTORING_MIGRATION_AND_TEST_CHECKLIST.md) | v3.0 Editor リファクタリング移行手順 & 手動テストチェックリスト |
 | [17_VIDEO_MEASUREMENT_AND_REPORTING_PROTOCOL.md](17_VIDEO_MEASUREMENT_AND_REPORTING_PROTOCOL.md) | 動画による遅延実測・`SeekErr` 分離・読み取り・報告プロトコル |
+| [18_RUNTIME_DELAY_TEST_RUNBOOK.md](18_RUNTIME_DELAY_TEST_RUNBOOK.md) | ランタイム遅延実測・自動ローテーション 厳密手順書（Exp-0〜Exp-4） |
 
 ## Archived Documents (`docs/archive/`)
 
