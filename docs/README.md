@@ -16,6 +16,7 @@
 | [17_VIDEO_MEASUREMENT_AND_REPORTING_PROTOCOL.md](17_VIDEO_MEASUREMENT_AND_REPORTING_PROTOCOL.md) | 動画による遅延実測・`SeekErr` 分離・読み取り・報告プロトコル |
 | [18_RUNTIME_DELAY_TEST_RUNBOOK.md](18_RUNTIME_DELAY_TEST_RUNBOOK.md) | ランタイム遅延実測・自動ローテーション 厳密手順書（Exp-0〜Exp-4） |
 | [19_MULTI_PERFORMER_SYNC_TEST_DESIGN.md](19_MULTI_PERFORMER_SYNC_TEST_DESIGN.md) | 多数演者（10人以上）同時同期テスト 設計書（MP-1〜MP-5） |
+| [20_DELAY_MEASUREMENT_ANALYSIS_REPORT.md](20_DELAY_MEASUREMENT_ANALYSIS_REPORT.md) | 遅延実測データ分析・最適遅延計算実装 報告書（Test 1〜4） |
 
 ## Archived Documents (`docs/archive/`)
 
