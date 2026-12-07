@@ -61,8 +61,10 @@ namespace AppleteaSystems.StageSyncSystem
 
             SerializedObject so = new SerializedObject(suite);
             so.Update();
-            if (core != null) so.FindProperty("_sssCore").objectReferenceValue = core;
-            if (uiText != null) so.FindProperty("_overlayText").objectReferenceValue = uiText;
+            SerializedProperty coreProp = so.FindProperty("_sssCore");
+            if (core != null && coreProp != null) coreProp.objectReferenceValue = core;
+            SerializedProperty textProp = so.FindProperty("_overlayText");
+            if (uiText != null && textProp != null) textProp.objectReferenceValue = uiText;
             so.ApplyModifiedPropertiesWithoutUndo();
             UdonSharpEditorUtility.CopyProxyToUdon(suite);
 
@@ -78,9 +80,10 @@ namespace AppleteaSystems.StageSyncSystem
             GameObject target = existing != null ? existing.gameObject : GameObject.Find(SuiteObjectName);
             if (target != null)
             {
+                string targetName = target.name;
                 Undo.DestroyObjectImmediate(target);
                 EditorSceneManager.MarkSceneDirty(EditorSceneManager.GetActiveScene());
-                Debug.Log($"[Stage Sync System] Scene から '{target.name}' を削除しました。");
+                Debug.Log($"[Stage Sync System] Scene から '{targetName}' を削除しました。");
             }
             else
             {

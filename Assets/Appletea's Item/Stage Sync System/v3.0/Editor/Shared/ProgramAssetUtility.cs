@@ -32,12 +32,20 @@ namespace AppleteaSystems.StageSyncSystem
 
             if (UdonSharpProgramAsset.AnyUdonSharpScriptHasError())
             {
+                if (logErrorIfMissing)
+                {
+                    Debug.LogWarning($"[Stage Sync System] UdonSharp コンパイルエラーが存在するため '{scriptName}' をセットアップできません。Console を確認してください。");
+                }
                 return false;
             }
 
             if (programAsset.ScriptVersion < UdonSharpProgramVersion.CurrentVersion ||
                 programAsset.CompiledVersion < UdonSharpProgramVersion.CurrentVersion)
             {
+                if (logErrorIfMissing)
+                {
+                    Debug.LogWarning($"[Stage Sync System] '{scriptName}' の UdonSharp コンパイルが未完了です。コンパイル完了後に再実行してください。");
+                }
                 return false;
             }
 

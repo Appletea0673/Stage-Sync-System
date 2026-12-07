@@ -129,9 +129,10 @@ namespace AppleteaSystems.StageSyncSystem
             GameObject target = existing != null ? existing.gameObject : GameObject.Find(MonitorObjectName);
             if (target != null)
             {
+                string targetName = target.name;
                 Undo.DestroyObjectImmediate(target);
                 EditorSceneManager.MarkSceneDirty(EditorSceneManager.GetActiveScene());
-                Debug.Log($"[SSSDelayDebugMonitor] Scene から '{target.name}' を削除しました。");
+                Debug.Log($"[SSSDelayDebugMonitor] Scene から '{targetName}' を削除しました。");
             }
             else
             {

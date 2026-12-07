@@ -115,17 +115,20 @@ namespace AppleteaSystems.StageSyncSystem
             GameObject tempPerfGO = new GameObject("TempTest_SSSPerformerUI");
             try
             {
+                tempPerfGO.AddComponent<VRC.SDK3.Components.VRCPickup>();
                 SSSPerformerUIController tempPerfUI = tempPerfGO.AddComponent<SSSPerformerUIController>();
-                int st = tempPerfUI.EvaluateTriggerStatusPure(true, false, 1, 1, 0.5f, true, false, false, false, false);
-                Check("Performer Trigger Status: Loading => 2 (WARNING)", st == 2, $"Got {st}");
-                st = tempPerfUI.EvaluateTriggerStatusPure(false, true, 1, 1, 0.5f, true, false, false, false, false);
-                Check("Performer Trigger Status: Playing => 2 (WARNING)", st == 2, $"Got {st}");
-                st = tempPerfUI.EvaluateTriggerStatusPure(false, false, 1, 0, 0f, false, false, false, false, false);
-                Check("Performer Trigger Status: Missing => 1 (MISSING)", st == 1, $"Got {st}");
-                st = tempPerfUI.EvaluateTriggerStatusPure(false, false, 1, 1, 0.5f, false, true, false, false, false);
-                Check("Performer Trigger Status: Cooldown => 1 (COOLDOWN)", st == 1, $"Got {st}");
-                st = tempPerfUI.EvaluateTriggerStatusPure(false, false, 1, 1, 0.5f, true, false, false, false, false);
-                Check("Performer Trigger Status: Ready => 0 (READY)", st == 0, $"Got {st}");
+                int st = tempPerfUI.EvaluateTriggerStatusPure(false, false, 0, 1, 50f, false, false, true, false, false);
+                Check("Performer Trigger Status: Idle => 0 (IDLE)", st == 0, $"Got {st}");
+                st = tempPerfUI.EvaluateTriggerStatusPure(false, true, 1, 1, 50f, false, false, true, true, false);
+                Check("Performer Trigger Status: LoadedStandby => 3 (GREEN)", st == 3, $"Got {st}");
+                st = tempPerfUI.EvaluateTriggerStatusPure(true, false, 2, 2, 50f, false, false, true, true, false);
+                Check("Performer Trigger Status: AllLoaded + PerformerReady => 3 (GREEN)", st == 3, $"Got {st}");
+                st = tempPerfUI.EvaluateTriggerStatusPure(true, false, 3, 4, 50f, false, false, true, false, false);
+                Check("Performer Trigger Status: ThresholdMet => 2 (ORANGE)", st == 2, $"Got {st}");
+                st = tempPerfUI.EvaluateTriggerStatusPure(true, false, 3, 4, 50f, false, false, true, false, true);
+                Check("Performer Trigger Status: PerformerError => 1 (RED)", st == 1, $"Got {st}");
+                st = tempPerfUI.EvaluateTriggerStatusPure(true, false, 0, 4, 50f, true, true, true, false, true);
+                Check("Performer Trigger Status: IgnoreBoth => 3 (GREEN)", st == 3, $"Got {st}");
             }
             finally
             {
