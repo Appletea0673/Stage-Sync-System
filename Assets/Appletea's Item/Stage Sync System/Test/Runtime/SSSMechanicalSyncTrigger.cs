@@ -16,6 +16,8 @@ namespace AppleteaSystems.StageSyncSystem
         [SerializeField] private DirectionObject _targetDirection;
         [SerializeField] private bool _allowUrlKeywordFallback = true;
         [SerializeField] private string _targetUrlKeyword = "sss_sync_test";
+        [Tooltip("0 = TargetTime (ServerTime+Offset, SeekErr=0 for Exp-1), 1 = VideoTime (GetTime, E2E for Exp-4)")]
+        [SerializeField] private int _timeSourceMode = 0;
         [Tooltip("0 = HorizontalStep (TeleportTo), 1 = JumpImpulse (SetVelocity)")]
         [SerializeField] private int _triggerMode = 0;
         [SerializeField] private float _intervalSeconds = 1.0f;
@@ -29,6 +31,8 @@ namespace AppleteaSystems.StageSyncSystem
         private bool _stepSignPositive = true;
         private Vector3 _anchorPosition = Vector3.zero;
         private Quaternion _anchorRotation = Quaternion.identity;
+
+        public int TimeSourceMode => _timeSourceMode;
 
         public bool ShouldFireForVideoTimePure(float videoTime, float intervalSeconds, int lastFiredBucket)
         {
@@ -99,17 +103,17 @@ namespace AppleteaSystems.StageSyncSystem
                 _anchorRotation = localPlayer.GetRotation();
             }
 
-            float videoTime = _sssCore.DebugCurrentVideoTime;
+            float refTime = (_timeSourceMode == 0) ? _sssCore.DebugTargetStageVideoTime : _sssCore.DebugCurrentVideoTime;
             if (_intervalSeconds <= 0.05f) return;
 
-            int bucket = Mathf.FloorToInt(videoTime / _intervalSeconds);
+            int bucket = Mathf.FloorToInt(refTime / _intervalSeconds);
             // ループ再生やシークバック時はバケットをリセット
             if (bucket < _lastFiredBucket)
             {
                 _lastFiredBucket = bucket - 1;
             }
 
-            if (!ShouldFireForVideoTimePure(videoTime, _intervalSeconds, _lastFiredBucket))
+            if (!ShouldFireForVideoTimePure(refTime, _intervalSeconds, _lastFiredBucket))
             {
                 return;
             }

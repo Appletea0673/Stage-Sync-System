@@ -55,6 +55,18 @@ namespace AppleteaSystems.StageSyncSystem
             Image flashImage = flashObj.GetComponent<Image>();
             if (flashImage != null) flashImage.color = new Color(0.22f, 0.24f, 0.28f, 0.85f);
 
+            Transform vFlashTrans = rootObj.transform.Find("VideoFlashBox");
+            GameObject vFlashObj = vFlashTrans != null ? vFlashTrans.gameObject : new GameObject("VideoFlashBox", typeof(RectTransform), typeof(Image));
+            if (vFlashTrans == null) vFlashObj.transform.SetParent(rootObj.transform, false);
+            RectTransform vFlashRect = vFlashObj.GetComponent<RectTransform>();
+            vFlashRect.anchorMin = new Vector2(1f, 1f);
+            vFlashRect.anchorMax = new Vector2(1f, 1f);
+            vFlashRect.pivot = new Vector2(1f, 1f);
+            vFlashRect.anchoredPosition = new Vector2(-56f, -12f);
+            vFlashRect.sizeDelta = new Vector2(36f, 36f);
+            Image videoFlashImage = vFlashObj.GetComponent<Image>();
+            if (videoFlashImage != null) videoFlashImage.color = new Color(0.22f, 0.24f, 0.28f, 0.85f);
+
             SSSDelayDebugMonitor monitor = rootObj.GetComponent<SSSDelayDebugMonitor>();
             if (monitor == null)
             {
@@ -71,6 +83,7 @@ namespace AppleteaSystems.StageSyncSystem
             so.FindProperty("_sssCore").objectReferenceValue = core;
             if (uiText != null) so.FindProperty("_debugText").objectReferenceValue = uiText;
             if (flashImage != null) so.FindProperty("_syncFlashImage").objectReferenceValue = flashImage;
+            if (videoFlashImage != null) so.FindProperty("_videoFlashImage").objectReferenceValue = videoFlashImage;
             so.ApplyModifiedPropertiesWithoutUndo();
             UdonSharpEditorUtility.CopyProxyToUdon(monitor);
 

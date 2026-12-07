@@ -33,9 +33,10 @@
 ## 3. Exp-1：機械的トリガー測定（真値確定・`SimulationTime` 妥当性判定）
 
 - [ ] **T4-07 低 Ping / 高 Ping 2条件での録画フレーム解析**:
-  * Unity メニュー `Tools > Stage Sync System > Test > Setup Mechanical Sync Trigger` を実行して `[Test] SSS Mechanical Sync Trigger` と `[Test] Sync Calibration Direction` を配置し、後者の `VideoURL` にテスト動画の直リンク HTTPS URL を設定後、`Setup > Rebind UI References` を実行すること（終了後は `Test > Remove Mechanical Sync Trigger` で削除可能）。
-  * `[Test] Sync Calibration (All-Intra 60fps)` を再生し（他の演出では動作しない）、演者ローカルの 1.0 秒境界自動ステップ/ジャンプに対して、観客側 60fps 以上で録画し、「動画フラッシュのフレーム」と「アバター動作開始のフレーム」の差から `D_IK固定分` と `d_演者 + d_観客` を分離すること。
-  * **判定**: `SimulationTime` 差分（`Est_L`）が真値と相関するか（一致 / 定数差 / 無相関）を記録し、260ms vs 500ms の一次判定を行うこと。
+  * 詳細な読み取り・`SeekErr` 分離・報告手順は [17_VIDEO_MEASUREMENT_AND_REPORTING_PROTOCOL.md](17_VIDEO_MEASUREMENT_AND_REPORTING_PROTOCOL.md) に従うこと。
+  * Unity メニュー `Tools > Stage Sync System > Test > Setup Mechanical Sync Trigger` を実行して `[Test] SSS Mechanical Sync Trigger`（デフォルト `_timeSourceMode = 0`：`TargetTime` 基準で演者 `SeekErr = 0ms`）と `[Test] Sync Calibration Direction` を配置し、後者の `VideoURL` にテスト動画の直リンク HTTPS URL を設定後、`Setup > Rebind UI References` を実行すること（終了後は `Test > Remove Mechanical Sync Trigger` で削除可能）。
+  * `[Test] Sync Calibration (All-Intra 60fps)` を再生し（他の演出では動作しない）、観客側 60fps CFR で録画後、`tools\extract_measurement_frames.ps1` で `frames_pts.csv` を抽出し、`t_target`（HUD 水色箱）と `t_avatar`（アバター初動）の差から `L_true = ΔOffset + Δt_obs` を算出すること。
+  * **判定**: `SimulationTime` 差分（`Est_L`）が `L_true` と相関するか（一致 / 定数差 / 無相関）を記録し、260ms vs 500ms の一次判定を行うこと。
 
 ---
 
@@ -49,7 +50,7 @@
 ## 5. Exp-4 & Exp-5：A/B 実機測定・採択判定（§7.1 / §7.2）
 
 - [ ] **T4-09 `_delayEstimatorMode = 1`（Method A）での A/B 実機比較**:
-  * `SSSCore` Inspector の `Delay Estimator Mode` を `1` に切り替えて録画比較し、§7.1 採択基準（固定方式比 MAE 改善、P95 ≤ ±45〜50ms、`>80ms` 誤差 0 件、途中参加 5 秒以内収束）と §7.2 中止条件（Kill Criteria）を判定すること。
+  * `SSSMechanicalSyncTrigger._timeSourceMode = 1`（`VideoTime` 基準）に切り替え、`SSSCore` Inspector の `Delay Estimator Mode` を `0` vs `1` で録画比較し、[17_VIDEO_MEASUREMENT_AND_REPORTING_PROTOCOL.md](17_VIDEO_MEASUREMENT_AND_REPORTING_PROTOCOL.md) の標準レポートテンプレートで §7.1 採択基準（固定方式比 MAE 改善、P95 ≤ ±45〜50ms、`>80ms` 誤差 0 件、途中参加 5 秒以内収束）と §7.2 中止条件（Kill Criteria）を判定すること。
 
 ---
 

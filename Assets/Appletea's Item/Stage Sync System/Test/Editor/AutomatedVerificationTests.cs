@@ -253,6 +253,8 @@ namespace AppleteaSystems.StageSyncSystem
                 monitorSource.Contains("Stats.FinalDelay") && monitorSource.Contains("Networking.SimulationTime"));
             Check("DelayOpt Monitor: Emits [SSS-Delay] structured log and has no mid-stage Periodic_5.0s",
                 monitorSource.Contains("[SSS-Delay]") && !monitorSource.Contains("Periodic_5.0s"));
+            Check("DelayOpt Monitor: Tracks SeekErr and dual flash boxes (TargetT + VideoT)",
+                monitorSource.Contains("SeekErr=") && monitorSource.Contains("_videoFlashImage"));
 
             string simSmoke = DelaySimulation.RunSimulationReport(50);
             Check("DelayOpt Simulator v2: Generates 4 profiles and 5 methods",
@@ -270,6 +272,8 @@ namespace AppleteaSystems.StageSyncSystem
                     tempTrig.MatchesTargetUrlPure("https://example.github.io/SSS_Sync_Test_60fps_AllIntra.mp4", "sss_sync_test"));
                 Check("Mechanical Trigger: MatchesTargetUrlPure rejects unrelated URL",
                     !tempTrig.MatchesTargetUrlPure("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "sss_sync_test"));
+                Check("Mechanical Trigger: Default TimeSourceMode == 0 (TargetTime, SeekErr=0)",
+                    tempTrig.TimeSourceMode == 0);
             }
             finally
             {

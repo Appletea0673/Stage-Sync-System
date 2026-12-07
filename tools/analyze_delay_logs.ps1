@@ -48,6 +48,7 @@ $offOp = New-Object System.Collections.Generic.List[double]
 $offA = New-Object System.Collections.Generic.List[double]
 $offB = New-Object System.Collections.Generic.List[double]
 $offC = New-Object System.Collections.Generic.List[double]
+$seekErrs = New-Object System.Collections.Generic.List[double]
 
 $inStage = $false
 $midStageLogCount = 0
@@ -68,6 +69,7 @@ foreach ($line in $delayLines) {
     if ($line -match "ShadowOffsetA=([-\d\.]+)") { $offA.Add([double]$Matches[1]) }
     if ($line -match "ShadowOffsetB=([-\d\.]+)") { $offB.Add([double]$Matches[1]) }
     if ($line -match "ShadowOffsetC=([-\d\.]+)") { $offC.Add([double]$Matches[1]) }
+    if ($line -match "SeekErr=([-\d\.]+)") { $seekErrs.Add([double]$Matches[1]) }
 }
 
 $report = @()
@@ -89,6 +91,7 @@ $report += "- ``Offset`` (Applied, ms): $(Get-MetricStats $offOp.ToArray())"
 $report += "- ``ShadowOffsetA`` (ms): $(Get-MetricStats $offA.ToArray())"
 $report += "- ``ShadowOffsetB`` (ms): $(Get-MetricStats $offB.ToArray())"
 $report += "- ``ShadowOffsetC`` (ms): $(Get-MetricStats $offC.ToArray())"
+$report += "- ``SeekErr`` (VideoT - TargetT, ms): $(Get-MetricStats $seekErrs.ToArray())"
 
 if ($rtSummaryLines.Count -gt 0) {
     $report += ""

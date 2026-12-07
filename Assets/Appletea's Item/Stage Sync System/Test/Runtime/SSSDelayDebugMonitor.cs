@@ -17,6 +17,7 @@ namespace AppleteaSystems.StageSyncSystem
         [SerializeField] private SSSCore _sssCore;
         [SerializeField] private Text _debugText;
         [SerializeField] private Image _syncFlashImage;
+        [SerializeField] private Image _videoFlashImage;
         [SerializeField] private float _uiUpdateInterval = 0.05f;
         [SerializeField] private float _probeLogInterval = 2.0f;
         [SerializeField] private float _simSampleInterval = 0.15f;
@@ -71,6 +72,12 @@ namespace AppleteaSystems.StageSyncSystem
             set => _syncFlashImage = value;
         }
 
+        public Image VideoFlashImage
+        {
+            get => _videoFlashImage;
+            set => _videoFlashImage = value;
+        }
+
         void Update()
         {
             if (_sssCore == null) return;
@@ -82,6 +89,7 @@ namespace AppleteaSystems.StageSyncSystem
             }
 
             bool isStageActive = _sssCore.IsStagePlaying && !_sssCore.IsWaitingForReady && !_sssCore.IsLoadedStandby;
+            UpdateFlashBoxes(isStageActive);
             if (isStageActive && !_wasStageActive)
             {
                 _wasStageActive = true;
@@ -291,6 +299,45 @@ namespace AppleteaSystems.StageSyncSystem
             return "Operational";
         }
 
+        private void UpdateFlashBoxes(bool isStageActive)
+        {
+            if (_syncFlashImage != null)
+            {
+                float tt = _sssCore.DebugTargetStageVideoTime;
+                bool targetFlash = isStageActive && Mathf.Repeat(tt, 1.0f) < 0.035f;
+                _syncFlashImage.color = targetFlash ? new Color(0f, 1f, 1f, 1f) : new Color(0.22f, 0.24f, 0.28f, 0.85f);
+            }
+            if (_videoFlashImage != null)
+            {
+                float vt = _sssCore.DebugCurrentVideoTime;
+                bool videoFlash = isStageActive && Mathf.Repeat(vt, 1.0f) < 0.035f;
+                _videoFlashImage.color = videoFlash ? new Color(1f, 0.92f, 0.1f, 1f) : new Color(0.22f, 0.24f, 0.28f, 0.85f);
+            }
+        }
+
+        private float ComputeCircularDiffSeconds(float a, float b, float duration, bool isLooping)
+        {
+            float diff = a - b;
+            if (isLooping && duration > 0.5f && !float.IsInfinity(duration))
+            {
+                float half = duration * 0.5f;
+                while (diff > half) diff -= duration;
+                while (diff < -half) diff += duration;
+            }
+            return diff;
+        }
+
+        private float ComputeSeekErrMs(bool isStageActive)
+        {
+            if (!isStageActive) return 0f;
+            return ComputeCircularDiffSeconds(
+                _sssCore.DebugCurrentVideoTime,
+                _sssCore.DebugTargetStageVideoTime,
+                _sssCore.DebugVideoDuration,
+                _sssCore.DebugIsVideoLooping
+            ) * 1000f;
+        }
+
         private void EmitStructuredDelayLog(string evName, string pairStr, int rawMs, int filtMs, float skewMs)
         {
             int serverMs = Networking.GetServerTimeInMilliseconds();
@@ -301,6 +348,10 @@ namespace AppleteaSystems.StageSyncSystem
             float offsetMs = _sssCore.DebugAppliedOffsetSeconds * 1000f;
             float shadowOffAMs = _sssCore.DebugShadowMethodAOffsetSeconds * 1000f;
             string modeStr = GetCurrentModeLabel();
+            bool isStageActive = _sssCore.IsStagePlaying && !_sssCore.IsWaitingForReady && !_sssCore.IsLoadedStandby;
+            float targetMs = _sssCore.DebugTargetStageVideoTime * 1000f;
+            float videoMs = _sssCore.DebugCurrentVideoTime * 1000f;
+            float seekErrMs = ComputeSeekErrMs(isStageActive);
 
             Debug.Log(
                 $"[SSS-Delay] T={serverMs} Me={localId} Role={roleStr} Ev={evName} " +
@@ -309,32 +360,29 @@ namespace AppleteaSystems.StageSyncSystem
                 $"Est_d={estDMs:F1} Est_dA={estDAMs:F1} Est_L={_estLMs:F1} IQR={_sssCore.ShadowMethodAIqrMs:F1} " +
                 $"Samples={_sssCore.ShadowMethodAMinEdgeSamples} Age={_sssCore.ShadowMethodAAgeMs} " +
                 $"Offset={offsetMs:F1} ShadowOffsetA={shadowOffAMs:F1} ShadowOffsetB={_shadowOffsetBMs:F1} ShadowOffsetC={_shadowOffsetCMs:F1} " +
+                $"TargetT={targetMs:F0} VideoT={videoMs:F0} SeekErr={seekErrMs:F1} " +
                 $"Mode={modeStr} FPS={_fpsSmoothed:F1}"
             );
         }
 
         private void RefreshOverlayText(bool isStageActive)
         {
-            if (_syncFlashImage != null)
-            {
-                float vt = _sssCore.DebugCurrentVideoTime;
-                bool flashOn = isStageActive && Mathf.Repeat(vt, 1.0f) < 0.035f;
-                _syncFlashImage.color = flashOn ? new Color(0f, 1f, 1f, 1f) : new Color(0.22f, 0.24f, 0.28f, 0.85f);
-            }
-
             if (_debugText == null) return;
 
             int serverMs = Networking.GetServerTimeInMilliseconds();
+            float targetMs = _sssCore.DebugTargetStageVideoTime * 1000f;
             float videoMs = _sssCore.DebugCurrentVideoTime * 1000f;
+            float seekErrMs = ComputeSeekErrMs(isStageActive);
             float appliedOffsetMs = _sssCore.DebugAppliedOffsetSeconds * 1000f;
             float shadowAMs = _sssCore.DebugShadowMethodAOffsetSeconds * 1000f;
             string roleStr = _sssCore.IsPerformer ? "<color=#00FFFF>Perf</color>" : "<color=#AAFFAA>Aud</color>";
             string modeStr = GetCurrentModeLabel();
             string confStr = _sssCore.ShadowMethodAConfident ? "<color=#00FF88>OK</color>" : "<color=#FFAA00>LOW</color>";
+            string seekErrColor = Mathf.Abs(seekErrMs) <= 20f ? "#00FF88" : (Mathf.Abs(seekErrMs) <= 50f ? "#FFAA00" : "#FF5555");
 
-            string text = $"<b>[SSS Delay HUD]</b> Role:{roleStr} Mode:<b>{modeStr}</b> FPS:<b>{_fpsSmoothed:F1}</b>\n";
-            text += $"ServerT: <b>{serverMs} ms</b> | VideoT: <b>{videoMs:F0} ms</b> | Offset: <b>{appliedOffsetMs:+0.0;-0.0;0.0} ms</b>\n";
-            text += $"SimDelay: <b>{_latestSimDelayMs:F1} ms</b> (Med9:{_estLMs:F1} IQR:{_estLIqrMs:F1} N:{_estLSampleCount}) | FinalDelay: <b>{_latestFinalDelayMs:F1} ms</b>\n";
+            string text = $"<b>[SSS Delay HUD]</b> Role:{roleStr} Mode:<b>{modeStr}</b> FPS:<b>{_fpsSmoothed:F1}</b> (Flash: Cyan=TargetT / Yellow=VideoT)\n";
+            text += $"ServerT: <b>{serverMs} ms</b> | TargetT: <b>{targetMs:F0} ms</b> | VideoT: <b>{videoMs:F0} ms</b> | SeekErr: <color={seekErrColor}><b>{seekErrMs:+0.0;-0.0;0.0} ms</b></color>\n";
+            text += $"Offset: <b>{appliedOffsetMs:+0.0;-0.0;0.0} ms</b> | SimDelay: <b>{_latestSimDelayMs:F1} ms</b> (Med9:{_estLMs:F1} IQR:{_estLIqrMs:F1} N:{_estLSampleCount}) | FinalDelay: <b>{_latestFinalDelayMs:F1} ms</b>\n";
             text += $"RTT: <b>{_latestRttMs} ms</b> | RttVar: <b>{_latestRttVar:F2}</b> | Outliers:{_sssCore.DirectedOutlierCount} SkewAnom:{_sssCore.ClockSkewAnomalyCount} RejRPC:{_sssCore.RejectedLatencyRpcCount}\n";
             text += $"Est_d(Min3): <b>{_sssCore.NetworkDelay * 1000f:F1} ms</b> | Est_dA(Med9): <b>{_sssCore.ShadowMethodADelaySeconds * 1000f:F1} ms</b> (IQR:{_sssCore.ShadowMethodAIqrMs:F1} N:{_sssCore.ShadowMethodAMinEdgeSamples} Age:{_sssCore.ShadowMethodAAgeMs}ms Conf:{confStr})\n";
             text += $"ShadowOffsets -> A:<b>{shadowAMs:+0.0;-0.0;0.0}</b> | B(F={_shadowMethodBFixedLeadMs:F0}):<b>{_shadowOffsetBMs:+0.0;-0.0;0.0}</b> | C:<b>{_shadowOffsetCMs:+0.0;-0.0;0.0}</b> ms";

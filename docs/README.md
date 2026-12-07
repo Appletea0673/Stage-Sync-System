@@ -13,6 +13,7 @@
 | [14_DELAY_OPTIMIZATION_TEST_CHECKLIST.md](14_DELAY_OPTIMIZATION_TEST_CHECKLIST.md) | 遅延最適化システム群 手動テスト・実験チェックリスト（Exp-0〜Exp-5） |
 | [15_EDITOR_REFACTORING_PLAN.md](15_EDITOR_REFACTORING_PLAN.md) | Editor リファクタリング設計・計画書（Setup / Build / Shared / Maintenance / Test） |
 | [16_EDITOR_REFACTORING_MIGRATION_AND_TEST_CHECKLIST.md](16_EDITOR_REFACTORING_MIGRATION_AND_TEST_CHECKLIST.md) | v3.0 Editor リファクタリング移行手順 & 手動テストチェックリスト |
+| [17_VIDEO_MEASUREMENT_AND_REPORTING_PROTOCOL.md](17_VIDEO_MEASUREMENT_AND_REPORTING_PROTOCOL.md) | 動画による遅延実測・`SeekErr` 分離・読み取り・報告プロトコル |
 
 ## Archived Documents (`docs/archive/`)
 
