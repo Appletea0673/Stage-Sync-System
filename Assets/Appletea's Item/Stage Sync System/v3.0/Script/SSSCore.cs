@@ -208,6 +208,8 @@ namespace AppleteaSystems.StageSyncSystem
         int _directedOutlierCount = 0;
         int _clockSkewAnomalyCount = 0;
         int _rejectedLatencyRpcCount = 0;
+        int _localBeaconPingSentCount = 0;
+        int _localBeaconRelaySentCount = 0;
 
         float _shadowMethodADelaySeconds = 0f;
         bool _shadowMethodAValid = false;
@@ -587,6 +589,8 @@ namespace AppleteaSystems.StageSyncSystem
         public int DirectedOutlierCount => _directedOutlierCount;
         public int ClockSkewAnomalyCount => _clockSkewAnomalyCount;
         public int RejectedLatencyRpcCount => _rejectedLatencyRpcCount;
+        public int LocalBeaconPingSentCount => _localBeaconPingSentCount;
+        public int LocalBeaconRelaySentCount => _localBeaconRelaySentCount;
         public int RecentSampleSeq => _recentSampleSeq;
         public int RecentSampleRingCapacity => RecentSampleRingSize;
         public int GetRecentSampleServerTime(int slot) => (slot >= 0 && slot < RecentSampleRingSize) ? _recentSampleServerTime[slot] : 0;
@@ -1673,6 +1677,7 @@ namespace AppleteaSystems.StageSyncSystem
                     int beaconOrder = GetLocalBeaconIndex();
                     if (beaconOrder >= 0 && beaconOrder < 3)
                     {
+                        _localBeaconRelaySentCount++;
                         SendCustomNetworkEvent(
                             NetworkEventTarget.All,
                             nameof(NetReceiveLatencyRecord),
@@ -2353,6 +2358,7 @@ namespace AppleteaSystems.StageSyncSystem
         {
             if (_isStagePlaying) return;
             if (!Utilities.IsValid(Networking.LocalPlayer)) return;
+            _localBeaconPingSentCount++;
             SendCustomNetworkEvent(
                 NetworkEventTarget.All,
                 nameof(NetReceiveLatencyPing),
@@ -2386,6 +2392,7 @@ namespace AppleteaSystems.StageSyncSystem
             int beaconOrder = GetLocalBeaconIndex();
             if (beaconOrder >= 0 && beaconOrder < 3)
             {
+                _localBeaconRelaySentCount++;
                 SendCustomNetworkEvent(
                     NetworkEventTarget.All,
                     nameof(NetReceiveLatencyRecord),

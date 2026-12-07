@@ -481,6 +481,8 @@ namespace AppleteaSystems.StageSyncSystem
                 $"Samples={_sssCore.ShadowMethodAMinEdgeSamples} Age={_sssCore.ShadowMethodAAgeMs} " +
                 $"Offset={offsetMs:F1} ShadowOffsetA={shadowOffAMs:F1} ShadowOffsetB={_shadowOffsetBMs:F1} ShadowOffsetC={_shadowOffsetCMs:F1} " +
                 $"TargetT={targetMs:F0} VideoT={videoMs:F0} SeekErr={seekErrMs:F1} " +
+                $"BeaconIdx={_sssCore.LocalBeaconIndex} Slots={_sssCore.BeaconPlayerId0}/{_sssCore.BeaconPlayerId1}/{_sssCore.BeaconPlayerId2} " +
+                $"PingSent={_sssCore.LocalBeaconPingSentCount} RelaySent={_sssCore.LocalBeaconRelaySentCount} " +
                 $"Mode={modeStr} FPS={_fpsSmoothed:F1}"
             );
         }

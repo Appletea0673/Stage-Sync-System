@@ -145,6 +145,13 @@ namespace AppleteaSystems.StageSyncSystem
                 Check("Beacon Pure: Slot0=2 => P1 gets 1", tempCore.ResolveBeaconIndexPure(1, players4, perf2, 2, -1, -1) == 1);
                 Check("Beacon Pure: Slot0=1 => P2 (Performer) excluded", tempCore.ResolveBeaconIndexPure(2, players4, perf2, 1, -1, -1) == 3);
                 Check("Beacon Pure: Slot0=1 => P3 gets 1", tempCore.ResolveBeaconIndexPure(3, players4, perf2, 1, -1, -1) == 1);
+                Check("Beacon Pure Offload: Off-stage P4 assigned Slot0 => P4=0, P2(Perf)=3, P1=1, P3=2",
+                    tempCore.ResolveBeaconIndexPure(4, players4, perf2, 4, -1, -1) == 0 &&
+                    tempCore.ResolveBeaconIndexPure(2, players4, perf2, 4, -1, -1) == 3 &&
+                    tempCore.ResolveBeaconIndexPure(1, players4, perf2, 4, -1, -1) == 1 &&
+                    tempCore.ResolveBeaconIndexPure(3, players4, perf2, 4, -1, -1) == 2);
+                Check("Beacon Pure Offload: All 3 slots off-stage (4,3,1) => P2(Perf)=3",
+                    tempCore.ResolveBeaconIndexPure(2, players4, perf2, 4, 3, 1) == 3);
 
                 Check("Latency Pure Math: ComputeMedianFromBuffer odd", Mathf.Approximately(tempCore.ComputeMedianFromBuffer(new int[] { 30, 10, 20 }, 3), 20f));
                 Check("Latency Pure Math: ComputeMedianFromBuffer even", Mathf.Approximately(tempCore.ComputeMedianFromBuffer(new int[] { 40, 10, 30, 20 }, 4), 25f));
@@ -182,6 +189,11 @@ namespace AppleteaSystems.StageSyncSystem
             string runtimeSuiteSource = File.Exists(runtimeSuitePath) ? File.ReadAllText(runtimeSuitePath) : string.Empty;
             Check("Runtime Suite: SSSRuntimeVerificationSuite logs [SSS-RT] Ready in Start()",
                 runtimeSuiteSource.Contains("Debug.Log(\"[SSS-RT] Ready (Waiting for stage load...)\");"));
+            Check("Beacon Offload: SSSCore.LocalBeaconPingSentCount and LocalBeaconRelaySentCount exist",
+                coreType.GetProperty("LocalBeaconPingSentCount", flags) != null &&
+                coreType.GetProperty("LocalBeaconRelaySentCount", flags) != null);
+            Check("Beacon Offload: SSSRuntimeVerificationSuite checks NonBeaconZeroRelayLoad and [SSS-Beacon]",
+                runtimeSuiteSource.Contains("NonBeaconZeroRelayLoad") && runtimeSuiteSource.Contains("[SSS-Beacon]"));
 
             // 4c. ビルド時UI安全化・UnityVideoPlayerフォールバック・ランタイムURLオーバーライド回帰テスト
             Check("Build UI Fix: DirectionListSync uses Prefab-safe SyncDirectionSW",

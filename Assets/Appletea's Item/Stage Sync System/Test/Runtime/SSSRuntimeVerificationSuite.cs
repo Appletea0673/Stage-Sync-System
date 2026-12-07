@@ -31,6 +31,11 @@ namespace AppleteaSystems.StageSyncSystem
         private bool _assertPerformerExcludedPass = true;
         private bool _assertForcedPerfAppliedPass = true;
         private bool _wasForcedPerfSlot0 = false;
+        private int _sessionStartPingSent = 0;
+        private int _sessionStartRelaySent = 0;
+        private int _lastBeacon0 = -2;
+        private int _lastBeacon1 = -2;
+        private int _lastBeacon2 = -2;
 
         public SSSCore Core
         {
@@ -77,6 +82,25 @@ namespace AppleteaSystems.StageSyncSystem
                 OnPhaseChanged(_prevPhase, phase);
                 _prevPhase = phase;
                 _phaseEnterTime = Time.time;
+            }
+
+            if (phase == 0)
+            {
+                int b0 = _sssCore.BeaconPlayerId0;
+                int b1 = _sssCore.BeaconPlayerId1;
+                int b2 = _sssCore.BeaconPlayerId2;
+                if (b0 != _lastBeacon0 || b1 != _lastBeacon1 || b2 != _lastBeacon2)
+                {
+                    _lastBeacon0 = b0;
+                    _lastBeacon1 = b1;
+                    _lastBeacon2 = b2;
+                    int localId = Utilities.IsValid(Networking.LocalPlayer) ? Networking.LocalPlayer.playerId : -1;
+                    Debug.Log(
+                        $"[SSS-Beacon] T={Networking.GetServerTimeInMilliseconds()} Me={localId} Ev=SlotsChanged " +
+                        $"Slots={b0}/{b1}/{b2} BeaconIdx={_sssCore.LocalBeaconIndex} InsidePerf={_sssCore.IsInsidePerformerArea} " +
+                        $"ForcedSlot0={_sssCore.IsLocalForcedPerformerBeacon} TotalPing={_sssCore.LocalBeaconPingSentCount} TotalRelay={_sssCore.LocalBeaconRelaySentCount}"
+                    );
+                }
             }
 
             if (phase == 1)
@@ -133,6 +157,8 @@ namespace AppleteaSystems.StageSyncSystem
                 _assertPerformerExcludedPass = true;
                 _assertForcedPerfAppliedPass = true;
                 _wasForcedPerfSlot0 = _sssCore.IsLocalForcedPerformerBeacon;
+                _sessionStartPingSent = _sssCore.LocalBeaconPingSentCount;
+                _sessionStartRelaySent = _sssCore.LocalBeaconRelaySentCount;
                 if (_overlayText != null) _overlayText.text = "[SSS-RT] Phase: Loading...";
             }
             else if (newPhase == 2)
@@ -166,14 +192,25 @@ namespace AppleteaSystems.StageSyncSystem
             bool zeroPingPass = _sssCore.PlaybackLatencyRpcCount == 0;
             bool postRecalcPass = !_hadPlayerJoinOrLeaveDuringStage || (_sssCore.PostStageLatencyRecalcCount > 0);
             bool forcedRestoredPass = !_wasForcedPerfSlot0 || (_sssCore.IsPerformer == _sssCore.IsInsidePerformerArea);
+            bool forcedSlot0Pass = _assertForcedPerfAppliedPass && forcedRestoredPass;
+            int totalPingSent = _sssCore.LocalBeaconPingSentCount;
+            int totalRelaySent = _sssCore.LocalBeaconRelaySentCount;
+            int sessionPingSent = Mathf.Max(0, totalPingSent - _sessionStartPingSent);
+            int sessionRelaySent = Mathf.Max(0, totalRelaySent - _sessionStartRelaySent);
+            int beaconIdx = _sssCore.LocalBeaconIndex;
+            bool nonBeaconZeroRelayPass = (beaconIdx < 3) || (sessionRelaySent == 0);
+            int b0 = _sssCore.BeaconPlayerId0;
+            int b1 = _sssCore.BeaconPlayerId1;
+            int b2 = _sssCore.BeaconPlayerId2;
 
             int localId = Utilities.IsValid(Networking.LocalPlayer) ? Networking.LocalPlayer.playerId : -1;
             string summary =
-                $"[SSS-RT-SUMMARY] Local=P{localId} | BeaconIdx={_sssCore.LocalBeaconIndex} | ForcedSlot0={_wasForcedPerfSlot0}\n" +
+                $"[SSS-RT-SUMMARY] Local=P{localId} | BeaconIdx={beaconIdx} | Slots=[{b0},{b1},{b2}] | InsidePerfArea={_sssCore.IsInsidePerformerArea} | ForcedSlot0={_wasForcedPerfSlot0}\n" +
                 $"  [ASSERT] ZeroPlaybackPing: {(zeroPingPass ? "PASS" : "FAIL")} (rpcCount={_sssCore.PlaybackLatencyRpcCount})\n" +
                 $"  [ASSERT] PostStageRecalc: {(postRecalcPass ? "PASS" : "FAIL")} (joinedOrLeft={_hadPlayerJoinOrLeaveDuringStage}, recalcCount={_sssCore.PostStageLatencyRecalcCount})\n" +
                 $"  [ASSERT] PerformerExcludedFromAutoBeacon: {(_assertPerformerExcludedPass ? "PASS" : "FAIL")}\n" +
-                $"  [ASSERT] ForcedPerformerSlot0AppliedAndRestored: {((_assertForcedPerfAppliedPass && forcedRestoredPass) ? "PASS" : "FAIL")}\n" +
+                $"  [ASSERT] ForcedPerformerSlot0AppliedAndRestored: {(forcedSlot0Pass ? "PASS" : "FAIL")}\n" +
+                $"  [ASSERT] NonBeaconZeroRelayLoad: {(nonBeaconZeroRelayPass ? "PASS" : "FAIL")} (beaconIdx={beaconIdx}, sessionPing={sessionPingSent}, sessionRelay={sessionRelaySent}, totalPing={totalPingSent}, totalRelay={totalRelaySent})\n" +
                 $"  [HITCH] LoadingMax={_loadingMaxMs:F1}ms(>33ms:{_loadingSpikes33}) | StandbyMax={_standbyMaxMs:F1}ms(>33ms:{_standbySpikes33}) | PlayStart0.5sMax={_playStartMaxMs:F1}ms(>33ms:{_playStartSpikes33}) | SteadyMax={_playingSteadyMaxMs:F1}ms(>33ms:{_playingSteadySpikes33})\n" +
                 $"  [TRACE] LastAbortReason='{_sssCore.LastAbortReason}' | LastVideoError='{_sssCore.LastVideoErrorSummary}'";
 
@@ -181,6 +218,9 @@ namespace AppleteaSystems.StageSyncSystem
             Debug.Log(
                 $"[SSS-Delay] T={Networking.GetServerTimeInMilliseconds()} Me={localId} Role={(_sssCore.IsPerformer ? "Perf" : "Aud")} Ev=VerifySummary " +
                 $"ZeroPingPass={zeroPingPass} PostRecalcPass={postRecalcPass} " +
+                $"BeaconSlots={b0}/{b1}/{b2} BeaconIdx={beaconIdx} InsidePerf={_sssCore.IsInsidePerformerArea} ForcedSlot0={_wasForcedPerfSlot0} " +
+                $"SessionPing={sessionPingSent} SessionRelay={sessionRelaySent} TotalPing={totalPingSent} TotalRelay={totalRelaySent} " +
+                $"PerfExcludedPass={_assertPerformerExcludedPass} ForcedSlot0Pass={forcedSlot0Pass} NonBeaconZeroRelayPass={nonBeaconZeroRelayPass} " +
                 $"LoadingMax={_loadingMaxMs:F1} PlayStartMax={_playStartMaxMs:F1} SteadyMax={_playingSteadyMaxMs:F1} " +
                 $"Outliers={_sssCore.DirectedOutlierCount} SkewAnom={_sssCore.ClockSkewAnomalyCount} RejectedRpcs={_sssCore.RejectedLatencyRpcCount}"
             );

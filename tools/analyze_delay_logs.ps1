@@ -35,6 +35,7 @@ function Get-MetricStats {
 
 $lines = Get-Content -Path $LogPath
 $delayLines = $lines | Where-Object { $_ -match "\[SSS-Delay\]" }
+$beaconLines = $lines | Where-Object { $_ -match "\[SSS-Beacon\]" }
 $rtSummaryLines = $lines | Where-Object { $_ -match "\[SSS-RT-SUMMARY\]" }
 
 $simDelays = New-Object System.Collections.Generic.List[double]
@@ -111,6 +112,19 @@ if ($rtSummaryLines.Count -gt 0) {
     $report += ""
     $report += "## Runtime Verification Summary"
     foreach ($s in $rtSummaryLines) { $report += "- $s" }
+}
+
+$verifyLines = $delayLines | Where-Object { $_ -match "Ev=VerifySummary" }
+if ($beaconLines.Count -gt 0 -or $verifyLines.Count -gt 0) {
+    $report += ""
+    $report += "## Beacon Assignment & Load Offload Verification"
+    $report += "- ``[SSS-Beacon]`` slot-change events: $($beaconLines.Count)"
+    foreach ($b in $beaconLines) {
+        $report += "  - $b"
+    }
+    foreach ($v in $verifyLines) {
+        $report += "- VerifySummary: $v"
+    }
 }
 
 $text = $report -join "`r`n"
