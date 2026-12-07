@@ -2,9 +2,9 @@
 
 > **実施日**: 2026-12-07
 > **対象環境**: VRChat Worlds SDK `3.10.5` / Unity `2022.3.22f1` / UdonSharp `1.x` / YamaPlayer バックエンド
-> **対象ログ**: `output_log_2026-12-07_20-47-10.txt`
-> **対象録画**: `Temp\Test Video\` 配下 4 本（Test 1〜Test 4、全て 1920×1080・60.000fps CFR）
-> **関連設計書**: [13_DELAY_OPTIMIZATION_DESIGN.md](13_DELAY_OPTIMIZATION_DESIGN.md) / [17_VIDEO_MEASUREMENT_AND_REPORTING_PROTOCOL.md](17_VIDEO_MEASUREMENT_AND_REPORTING_PROTOCOL.md) / [18_RUNTIME_DELAY_TEST_RUNBOOK.md](18_RUNTIME_DELAY_TEST_RUNBOOK.md)
+> **対象ログ**: `output_log_2026-12-07_20-47-10.txt`（Test 1〜4）、`output_log_2026-12-07_21-17-26.txt`（大人数テスト）
+> **対象録画**: `Temp\Test Video\` 配下 8 本（Test 1〜4 ＋ 大人数テスト Before 2 本・After 2 本、全て 1920×1080・60.000fps CFR）
+> **関連設計書**: [13_DELAY_OPTIMIZATION_DESIGN.md](13_DELAY_OPTIMIZATION_DESIGN.md) / [17_VIDEO_MEASUREMENT_AND_REPORTING_PROTOCOL.md](17_VIDEO_MEASUREMENT_AND_REPORTING_PROTOCOL.md) / [18_RUNTIME_DELAY_TEST_RUNBOOK.md](18_RUNTIME_DELAY_TEST_RUNBOOK.md) / [19_MULTI_PERFORMER_SYNC_TEST_DESIGN.md](19_MULTI_PERFORMER_SYNC_TEST_DESIGN.md)
 
 ---
 
@@ -19,6 +19,9 @@ Test 1〜4（計 **111 サイクル** の 1080p/60fps フレーム解析、お�
 5. **最適実装案（`Stats.RoundTripTime / 2` Zero-Ping 方式 ＋ `START_LEAD_MS = 500` 待機シーク）**:
    - **主推定器**: `Stats.RoundTripTime / 2`（`N=5` 中央値）＋ `BaseSystemDelay = 180 ms`（人間反応用 `PerformerHumanOffsetMs = 0` を分離）へ移行する。これにより Combined MAE は **`99.7 ms → 32.3 ms`**（±80ms 超は **`38/55 → 2/55`**）、収束時間は **0.0 秒**、ビーコン Ping/Relay RPC は **完全ゼロ（80 人規模でも負荷ゼロ）** となる。
    - **同時修正**: `BeginSynchronizedStagePlayback` で開始時刻を未来（`+500 ms`）に設定し、負オフセット時の遅延再生と 0.35 秒後のワンショット検証シークを導入することで、`SeekErr` を `< 15 ms` に抑える。
+6. **大人数テスト（13〜15 人・演者 10〜12 人 / §10）による統合知見**:
+   - **Ping 三角測量の RPC ストーム破綻**: 13〜15 人環境でビーコン RPC が **23〜25 倍** に激増し、VRChat のレート制限により **17.4〜25.2% のサンプルが >500 ms キュー滞留**（`Raw P95 = 2,391 ms`、`SkewAnom = 700`）を起こした。一方、`Stats.RoundTripTime` は RPC ストームの影響を一切受けず **`17〜20 ms`（`stdev = 1.9〜2.8 ms`）** で完全安定していた。
+   - **群衆 IK バッファ拡大の発見と統合式**: `RTT = 19 ms` のままでも、13〜15 人（45 fps）環境では VRChat 側の群衆 IK バッファが拡大し、実測 `L_true (Onset)` が **`209 ms → 265〜290 ms`**、`SimDelay` が **`210 ms → 312〜321 ms`（かつ `IQR = 1.5〜7.0 ms` と極めて安定）** へ上昇した。このため、最終実装案は **`RTT/2` を主軸としつつ、`SimDelay_IQR <= 25 ms` ゲート付きで観客側の群衆 IK 超過分（最大 `+120 ms`）を安全に吸収する統合アーキテクチャ（§10.5）** へ進化させた。
 
 ---
 
@@ -181,3 +184,76 @@ flowchart TD
 1. **本実装案の適用と Exp-1 再測定**: `SSSCore.cs` に第 1・第 2 の柱を実装し、Low-Ping (`jp`) / High-Ping (`eu`) で再測定して `MAE ≈ 30〜35 ms`・`|SeekErr| < 15 ms` を確認する。
 2. **大人数テスト（[19_MULTI_PERFORMER_SYNC_TEST_DESIGN.md](19_MULTI_PERFORMER_SYNC_TEST_DESIGN.md)）**: 演者 10 人以上環境で Ping/Relay RPC ゼロおよび演者間同期を確認する。
 3. **Exp-5 人間トリガー測定**: 実演者の手拍子・ダンスにより `PerformerHumanOffsetMs`（例: `0` vs `+30〜+60 ms`）の最適値を確定する。
+
+
+---
+
+## 10. 大人数テスト分析（13〜15 人・演者 10〜12 人 / BeaconAssignment Before vs After）
+
+### 10.1 テスト環境・録画とセッション対応表
+
+- **対象ログ**: `output_log_2026-12-07_21-17-26.txt`（観測クライアント: `P7` / `Role=Aud` / `region(jp)`）
+- **対象録画**: `Temp\Test Video\` 配下 4 本（全て `1920×1080`・`60.000 fps` CFR、`Case [3/3] Exp4B_VideoT_MethodA`, `AutoRot=OFF`）
+
+| セッション | 録画ファイル | 再生時間帯 | ビーコン構成 | 人数 (`Perf`) | `P7` Mode / Offset |
+| :--- | :--- | :--- | :--- | :---: | :--- |
+| **Before #1 (Sess 2)** | `2026-12-07 21-31-23.mkv` (111.3s) | `21:32:11–21:32:42` | `AutoBeacon` (`-1/-1/-1`, 演者 `P2,P3,P5`) | 13 (`10`) | `Fallback (Samples=2)` / `0.0 ms` |
+| **Before #2 (Sess 3)** | `2026-12-07 21-33-15.mkv` (40.5s) | `21:33:19–21:33:49` | `AutoBeacon` (`-1/-1/-1`, 演者 `P2,P3,P5`) | 13 (`10`) | `Fallback (Samples=1)` / `0.0 ms` |
+| **After #1 (Sess 4)** | `2026-12-07 21-34-41.mkv` (60.5s) | `21:35:05–21:35:35` | `AssignedSlot0` (`11/7/4`, ステージ外観客) | 13 (`10`) | `Fallback (Samples=1)` / `0.0 ms` |
+| **After #2 (Sess 5)** | `2026-12-07 21-35-45.mkv` (前半) | `21:36:04–21:36:34` | `AssignedSlot0` (`11/7/4`, ステージ外観客) | 14 (`10`) | `Fallback (Samples=1)` / `0.0 ms` |
+| **After #3 (Sess 6)** | `2026-12-07 21-35-45.mkv` (後半) | `21:37:54–21:38:24` | `AssignedSlot0` (`11/7/4`, ステージ外観客) | 15 (`12`) | `Fallback (Samples=1)` / `0.0 ms` |
+
+### 10.2 `BeaconAssignment` 負荷押し付け効果（Before vs After）
+
+21:34:06〜21:34:28 にステージ外観客 3 名（`Slots = 11/7/4`）へビーコンを割り当てた結果、**演者 10〜12 名からの Ping/Relay RPC 負荷を 100% 除去**（`PerfExcludedPass=True`, `ForcedSlot0Pass=True`, `NonBeaconZeroRelayPass=True`）できた。
+
+| 指標 | Before #1 (13P) | Before #2 (13P) | After #1 (13P) | After #2 (14P) | After #3 (15P) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `LoadSec` / `LoadingMax` | `16.44s` / `63.8ms` | `11.89s` / `72.6ms` | `11.69s` / **`44.3ms`** | `12.12s` / **`43.7ms`** | `13.99s` / `63.2ms` |
+| `SteadyFps` / `SteadyMax` | `45.0` / `85.7ms` | `47.5` / `49.1ms` | `47.3` / **`39.9ms`** | `46.3` / **`39.4ms`** | `43.4` / `54.1ms` |
+| `PlayStart0.5sMax` (>33ms:0) | `26.3 ms` | `29.8 ms` | `26.2 ms` | `29.1 ms` | `31.2 ms` |
+| `ZeroPlaybackPing` | **PASS** (`0`) | **PASS** (`0`) | **PASS** (`0`) | **FAIL (`rpcCount=1`)** | **PASS** (`0`) |
+| `PostStageRecalc` | PASS | PASS | PASS | PASS (`joinedOrLeft=True`) | PASS |
+| 演者側 `MethodA` 収束数 | `9 / 13` (一部 Fallback) | `12 / 13` | `12 / 13` | **`13 / 13`** | **`15 / 15`** |
+| 観客 `E2E MAE` (代表演者) | `94.4〜150.6 ms` | `119.8〜143.8 ms` | **`52.4 ms`** | **`60.1 ms`** | `86.9〜88.7 ms` |
+
+- **`Session 5` 途中参加時の 1-RPC 漏洩バグ**: 再生開始 6 秒後（21:36:10）に 14 人目が途中参加した際、`ZeroPlaybackPing: FAIL (rpcCount=1)` が検出された。`PostStageRecalc` による遅延再計算自体は `StageEnd` まで正常に保留されたが、途中参加ハンドシェイク経路に上演中 1-RPC 送信が残留している。
+
+### 10.3 Ping 三角測量 RPC ストーム破綻分析 vs `Stats.RoundTripTime`
+
+- **RPC 量の爆発**: 3 人環境（`SessionPing=9`, `SessionRelay=26`）と比較し、13〜15 人環境ではビーコン 1 人あたり **`SessionPing=169〜211`、`SessionRelay=508〜639`（約 23〜25 倍）** に膨張した（`P7` 単独で 3 セッション計 `770 Ping + 2,186 Relay = 2,956 RPCs`、3 ビーコン合計約 `8,800 RPCs`）。
+- **VRChat レート制限によるキュー滞留**: 全サンプルの **17.4〜25.2%** が `>500 ms` 遅延し、`Raw P95 = 1,946〜2,391 ms`（最大 `3,005 ms`）、`SkewAnom = 700` 件、`RejectedRpcs = 24` 件が発生。`Sess 4` では `7->11` 中央値が `1,103 ms` に達し、`P7/P11` の推定遅延が `277〜295 ms` へ誤騰した。
+- **`minEdgeSamples` 毒化バグ（`SSSCore.cs` L3176, L3218）**: `EstimatePlayerServerDelayMsInternal` が全エッジの最小サンプル数を取るため、1 つでもサンプル数 1〜2 の古いエッジがあると `P7` 全体が `Mode=Fallback (Offset=0.0 ms)` に固定された（全 5 セッション中 5 回発生）。
+- **`Stats.RoundTripTime` の完全耐性**: 同じ 15 人 RPC ストーム下でも、`Stats.RoundTripTime` は **`med = 17.0〜20.0 ms`, `stdev = 1.89〜2.82 ms`** と一切劣化しなかった。
+
+### 10.4 複数演者同時トラッキングと「群衆 IK バッファ拡大」の実証
+
+4 名の演者（`Pink`, `Leaf`, `GreenDress`, `BlueTwin`）を 1080p/60fps で同時追跡した計測結果は以下の通り。
+
+| セッション | `SimDelay` med (`Est_L` / HUD IQR) | `HUD SeekErr` (`S-C`) | `Pink` (`AvOn-C`) | `Leaf` (`AvOn-C`) | `GreenDress` / `BlueTwin` | 演者間スプレッド (`max-min`) | 実測 `L_true (Onset)` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Before #1** (13P) | `321.1 ms` (`339` / `1.5`) | `-43.5 ms` | `-106.5 ms` | `-56.5 ms` | — | `med=50.0 ms` (`27 cyc`) | `264〜314 ms` |
+| **Before #2** (13P) | `315.8 ms` (`351` / `13.5`) | `-3.1 ms` | `-113.6 ms` | `-130.2 ms` | `-150.0 / -125.0 ms` | **`med=83.3 ms`** (`std=34.2`) | `240〜256 ms` |
+| **After #1** (13P) | `320.6 ms` (`328` / `4.0`) | `-34.0 ms` (`+58.3`) | **`+0.0 ms`** | — | — | — | `~290 ms` |
+| **After #2** (14P) | `312.2 ms` (`309` / `7.0`) | `-35.4 ms` (`+50.0`) | **`+0.0 ms`** | — | — | — | `~290 ms` |
+| **After #3** (15P) | `316.5 ms` (`380` / `6.0`) | `-42.3 ms` (`+66.7`) | **`-16.7 ms`** | **`-16.7 ms`** | **`-33.3 / -16.7 ms`** | **`med=83.3 ms`** (`std=32.0`) | `~270〜285 ms` |
+
+- **重大発見（群衆 IK バッファ拡大）**: `RTT` が `18〜20 ms` のままでも、13〜15 人（45 fps）環境では VRChat 側の補間バッファが拡大し、**`L_true (Onset)` が 3 人環境の `209 ms` から `265〜290 ms`（`+60〜80 ms`）へ、`SimDelay` が `210 ms` から `312〜321 ms`（`+100〜110 ms`）へ上昇**した。さらに 45 fps 下では `RenderDelay (S-Y)` も `0.0 ms → +16.7 ms` へ増加した。
+- **演者間同期精度**: `After #3`（15P/12 演者）では 4 名の演者全員の中央値が **1 フレーム（`16.7 ms`）以内** に揃い、サイクル毎の 4 名間スプレッド（`max - min`）は `med = 83.3 ms`（`std = 32.0 ms`）であった。
+
+### 10.5 改訂・最終最適遅延計算実装案（全環境統合 3 本柱アーキテクチャ）
+
+3 人環境（JP/EU）と 15 人大人数環境（45 fps）の双方を単一ロジックで破綻なく統合するため、§8 の第 1 の柱を以下のように改訂する。
+
+1. **第 1 の柱（改訂）：`Stats.RoundTripTime / 2` ＋ IQR ゲート付き観客側 `SimulationTime` 群衆 IK 超過補正**
+   - **演者 `i`（RPC ゼロ）**: `Offset_p = +(180 + PerformerHumanOffsetMs + RTT_i / 2) / 1000f`。自身の `perfLeadMs` 整数値のみを入室・開始時に 1 回同期する（Ping/Relay RPC は完全廃止）。
+   - **観客 `a`（RPC ゼロ）**: `RTT_a / 2` をベースとしつつ、上演前に演者の `SimDelay_i = Time.realtimeSinceStartup - SimulationTime(perf_i)` をサンプリング（`N=9` 中央値＋`IQR`）。**`SimDelay_IQR <= 25 ms` かつ `N >= 7` を満たす場合のみ**（4P High-Ping の `IQR = 47 ms` 振動を自動遮断し、15P 大人数環境の安定拡大 `IQR = 1.5〜7.0 ms` のみを通過させる）、超過分 `CrowdIkExcess = Clamp(0.75 * Med_i(Med(SimDelay_i) - (perfLeadMs_i + RTT_a / 2)), 0, 120 ms)` を加算し、`Offset_a = -(RTT_a / 2 + CrowdIkExcess) / 1000f` とする。
+   - **全 3 環境での予測誤差**:
+     - **3P Low-Ping (`jp`, 72fps)**: `Excess ≈ +15 ms` → `ΔOffset ≈ 211 ms` vs 実測 `209 ms`（誤差 **`-2 ms`**）
+     - **4P High-Ping (`eu`, 72fps)**: `IQR = 47 ms > 25 ms` で遮断 → `ΔOffset = 445 ms` vs 実測 `435 ms`（誤差 **`-10 ms`**）
+     - **15P 大人数 (`jp`, 45fps)**: `IQR = 1.5〜7.0 ms <= 25 ms` で通過（`Excess ≈ +90 ms`） → `ΔOffset ≈ 290 ms` vs 実測 `275〜290 ms`（誤差 **`0〜-15 ms`**）
+     - **80 人スケーラビリティ**: `SessionPing = 0`、`SessionRelay = 0`、`SkewAnom = 0`、`RejectedRpcs = 0`、手動 `BeaconAssignment` 不要。
+2. **第 2 の柱（継続）**: `START_LEAD_MS = 500` 未来開始タイムスタンプ ＋ 負オフセット遅延再生 ＋ 0.35 秒後ワンショット検証シーク（45 fps 環境での `SeekErr = -34〜-43.5 ms` も同時に `< 15 ms` へ圧縮）。
+3. **第 3 の柱（大人数テストで判明したバグ修正）**:
+   - `Session 5` で判明した途中参加時の上演中 1-RPC 漏洩を遮断し、`ZeroPlaybackPing` を途中参加ありでも 100% PASS させる。
+   - Tier 2 フォールバック用 `EstimatePlayerServerDelayMsInternal` の `minEdgeSamples` 計算を「有効エッジ（`>=3` サンプル）のみ」に限定し、1 本の古いエッジによる全滅を防ぐ。
