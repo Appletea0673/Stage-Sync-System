@@ -258,6 +258,24 @@ namespace AppleteaSystems.StageSyncSystem
             Check("DelayOpt Simulator v2: Generates 4 profiles and 5 methods",
                 !string.IsNullOrEmpty(simSmoke) && simSmoke.Contains("FixedFallback") && simSmoke.Contains("MethodC") && simSmoke.Contains("60P"));
 
+            GameObject tempTrigGO = new GameObject("TempTest_SSSMechanicalSyncTrigger");
+            try
+            {
+                SSSMechanicalSyncTrigger tempTrig = tempTrigGO.AddComponent<SSSMechanicalSyncTrigger>();
+                Check("Mechanical Trigger: ShouldFireForVideoTimePure fires on new 1s bucket",
+                    tempTrig.ShouldFireForVideoTimePure(1.02f, 1.0f, 0));
+                Check("Mechanical Trigger: ShouldFireForVideoTimePure skips same 1s bucket",
+                    !tempTrig.ShouldFireForVideoTimePure(1.50f, 1.0f, 1));
+                Check("Mechanical Trigger: MatchesTargetUrlPure matches keyword case-insensitively",
+                    tempTrig.MatchesTargetUrlPure("https://example.github.io/SSS_Sync_Test_60fps_AllIntra.mp4", "sss_sync_test"));
+                Check("Mechanical Trigger: MatchesTargetUrlPure rejects unrelated URL",
+                    !tempTrig.MatchesTargetUrlPure("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "sss_sync_test"));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(tempTrigGO);
+            }
+
             // 6b. Prefab シリアライズ互換スナップショット検証
             GameObject mainPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Appletea's Item/Stage Sync System/v3.0/Stage Sync System.prefab");
             Check("Serialization Snapshot: Stage Sync System.prefab loads", mainPrefab != null);

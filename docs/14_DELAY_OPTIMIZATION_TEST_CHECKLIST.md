@@ -19,8 +19,9 @@
 
 ## 2. Exp-0：APIプローブ + 最小測定環境（実機録画 1 回）
 
-- [ ] **T4-04 All-Intra 60fps テスト動画の生成**:
+- [ ] **T4-04 All-Intra 60fps テスト動画の生成・配置**:
   * `powershell -ExecutionPolicy Bypass -File tools\generate_sync_test_video.ps1` を実行し、`Temp\sss_sync_test_60fps_allintra.mp4`（60fps、全フレームキーフレーム、1秒ごと白フラッシュ、12bit バイナリフレームカウンタバー描画）が生成されること。
+  * **配置先**: YouTube 等は再エンコードされて長 GOP になるため不可。GitHub Pages 等の再エンコードされない直リンク HTTPS サーバーへ配置し、VRChat 側の `Allow Untrusted URLs` を ON にすること。
 - [ ] **T4-05 HUD & Runtime Verification Suite の配置**:
   * Unity メニュー `Tools > Stage Sync System > Test > Setup Delay Measurement HUD` および `Tools > Stage Sync System > Test > Setup Runtime Verification Suite` を実行し、録画画角内に HUD と `SyncFlashBox` が表示されること（`InitializeOnLoad` 自動配置は廃止済み。削除は `Remove Delay Measurement HUD` / `Remove Runtime Verification Suite` を使用）。
 - [ ] **T4-06 VRChat 実機 API プローブ確認**:
@@ -32,7 +33,8 @@
 ## 3. Exp-1：機械的トリガー測定（真値確定・`SimulationTime` 妥当性判定）
 
 - [ ] **T4-07 低 Ping / 高 Ping 2条件での録画フレーム解析**:
-  * 演者ローカルでテスト動画のフラッシュに連動した機械的トリガー動作を行い、観客側 60fps 以上で録画し、「動画フラッシュのフレーム」と「アバター動作開始のフレーム」の差から `D_IK固定分` と `d_演者 + d_観客` を分離すること。
+  * Unity メニュー `Tools > Stage Sync System > Test > Setup Mechanical Sync Trigger` を実行して `[Test] SSS Mechanical Sync Trigger` と `[Test] Sync Calibration Direction` を配置し、後者の `VideoURL` にテスト動画の直リンク HTTPS URL を設定後、`Setup > Rebind UI References` を実行すること（終了後は `Test > Remove Mechanical Sync Trigger` で削除可能）。
+  * `[Test] Sync Calibration (All-Intra 60fps)` を再生し（他の演出では動作しない）、演者ローカルの 1.0 秒境界自動ステップ/ジャンプに対して、観客側 60fps 以上で録画し、「動画フラッシュのフレーム」と「アバター動作開始のフレーム」の差から `D_IK固定分` と `d_演者 + d_観客` を分離すること。
   * **判定**: `SimulationTime` 差分（`Est_L`）が真値と相関するか（一致 / 定数差 / 無相関）を記録し、260ms vs 500ms の一次判定を行うこと。
 
 ---
