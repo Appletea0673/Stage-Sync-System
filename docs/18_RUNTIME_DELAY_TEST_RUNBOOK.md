@@ -91,6 +91,15 @@
      1. High-Ping 環境に切り替えた状態で、`Idle` のまま **5〜10 秒待機** し、HUD の `RTT` / `Est_d` / `SimDelay` が新しい高い値に落ち着くのを確認する。
      2. HUD 最上段が **`Case [1/3] Exp1_TargetT_Min3`** に戻っていることを確認する（別のケースになっていたら HUD 下部の **`Reset (1/3)`** を押す）。
      3. 第 1 セットと同様に OBS 録画を開始し、テスト演出を 3 回連続再生する（※ `Exp-1` の定数確定だけなら **Case 1/3 だけでも可**、3 回回せば High-Ping 下の `Exp-4` A/B 比較データも同時に取得できる）。
+6. **第 3 セット：大人数負荷測定 & `BeaconAssignment` 負荷押し付け比較（遅延テスト終了後に実施）**:
+   - **目的**: 大人数環境でのロード時間・フレーム負荷（`LoadSec` / `LoadingAvg` / `PlayStartMax` / `SteadyFps`）と、ステージ外プレイヤーへの `BeaconAssignment` 負荷押し付け効果（`AutoBeacon` vs `AssignedSlot0`）をログから定量確認する。
+   - **手順**:
+     1. **Before (`AutoBeacon`)**: Beacon を未指定（`Reset All`）の状態でテスト演出を 1〜2 回再生する。
+     2. **After (`AssignedSlot0`)**: Settings Menu の `Beacon Assignment` で **ステージ外のプレイヤー 1 名を Slot 1 に割り当て**（または 3 スロットすべてにステージ外プレイヤーを割り当て）、テスト演出を 2〜3 回再生する。
+     3. 再生終了後、`tools\analyze_delay_logs.ps1` を実行し、`## Beacon Assignment & Crowd Load Verification` テーブルで以下を確認する：
+        - **実演者端末**: `BeaconMode=AssignedSlot0` で `BeaconIdx=3`、`SessionRelay=0`、`OffloadPass=True`（`NonBeaconZeroRelayPass=True`）になっていること。
+        - **ステージ外 Beacon 端末**: `ForcedSlot0=True`、`ForcedSlot0Pass=True`、`SessionRelay > 0` になっていること。
+        - **大人数負荷**: `LoadSec`・`PlayStartMax`・`SteadyFps` に異常な劣化がなく、`ZeroPing=True` であること。
 
 ---
 

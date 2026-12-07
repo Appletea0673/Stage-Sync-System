@@ -117,13 +117,36 @@ if ($rtSummaryLines.Count -gt 0) {
 $verifyLines = $delayLines | Where-Object { $_ -match "Ev=VerifySummary" }
 if ($beaconLines.Count -gt 0 -or $verifyLines.Count -gt 0) {
     $report += ""
-    $report += "## Beacon Assignment & Load Offload Verification"
+    $report += "## Beacon Assignment & Crowd Load Verification"
     $report += "- ``[SSS-Beacon]`` slot-change events: $($beaconLines.Count)"
     foreach ($b in $beaconLines) {
         $report += "  - $b"
     }
-    foreach ($v in $verifyLines) {
-        $report += "- VerifySummary: $v"
+    if ($verifyLines.Count -gt 0) {
+        $report += ""
+        $report += "| Run | BeaconMode | Players/Perf | Slots | BeaconIdx | InsidePerf | ForcedSlot0 | SessionPing | SessionRelay | LoadSec | LoadingAvg/Max | PlayStartMax | SteadyFps | OffloadPass | ZeroPing |"
+        $report += "| ---: | :--- | :--- | :--- | ---: | :--- | :--- | ---: | ---: | ---: | :--- | ---: | ---: | :--- | :--- |"
+        $runIdx = 0
+        foreach ($v in $verifyLines) {
+            $runIdx++
+            $bMode = if ($v -match "BeaconMode=([^\s]+)") { $Matches[1] } else { "-" }
+            $pl = if ($v -match "Players=(\d+)") { $Matches[1] } else { "-" }
+            $pf = if ($v -match "Performers=(\d+)") { $Matches[1] } else { "-" }
+            $slots = if ($v -match "BeaconSlots=([^\s]+)") { $Matches[1] } else { "-" }
+            $bIdx = if ($v -match "BeaconIdx=([-\d]+)") { $Matches[1] } else { "-" }
+            $inPerf = if ($v -match "InsidePerf=([^\s]+)") { $Matches[1] } else { "-" }
+            $fSlot0 = if ($v -match "ForcedSlot0=([^\s]+)") { $Matches[1] } else { "-" }
+            $sPing = if ($v -match "SessionPing=(\d+)") { $Matches[1] } else { "-" }
+            $sRelay = if ($v -match "SessionRelay=(\d+)") { $Matches[1] } else { "-" }
+            $lSec = if ($v -match "LoadSec=([\d\.]+)") { $Matches[1] } else { "-" }
+            $lAvg = if ($v -match "LoadingAvg=([\d\.]+)") { $Matches[1] } else { "-" }
+            $lMax = if ($v -match "LoadingMax=([\d\.]+)") { $Matches[1] } else { "-" }
+            $psMax = if ($v -match "PlayStartMax=([\d\.]+)") { $Matches[1] } else { "-" }
+            $sFps = if ($v -match "SteadyFps=([\d\.]+)") { $Matches[1] } else { "-" }
+            $offPass = if ($v -match "NonBeaconZeroRelayPass=([^\s]+)") { $Matches[1] } else { "-" }
+            $zpPass = if ($v -match "ZeroPingPass=([^\s]+)") { $Matches[1] } else { "-" }
+            $report += "| $runIdx | $bMode | $pl/$pf | $slots | $bIdx | $inPerf | $fSlot0 | $sPing | $sRelay | ${lSec}s | ${lAvg}/${lMax}ms | ${psMax}ms | $sFps | $offPass | $zpPass |"
+        }
     }
 }
 

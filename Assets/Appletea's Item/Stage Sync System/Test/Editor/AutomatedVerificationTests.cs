@@ -194,6 +194,9 @@ namespace AppleteaSystems.StageSyncSystem
                 coreType.GetProperty("LocalBeaconRelaySentCount", flags) != null);
             Check("Beacon Offload: SSSRuntimeVerificationSuite checks NonBeaconZeroRelayLoad and [SSS-Beacon]",
                 runtimeSuiteSource.Contains("NonBeaconZeroRelayLoad") && runtimeSuiteSource.Contains("[SSS-Beacon]"));
+            Check("Crowd Load: SSSRuntimeVerificationSuite logs BeaconMode, SteadyFps, LoadSec, Players",
+                runtimeSuiteSource.Contains("BeaconMode=") && runtimeSuiteSource.Contains("SteadyFps=") &&
+                runtimeSuiteSource.Contains("LoadSec=") && runtimeSuiteSource.Contains("Players="));
 
             // 4c. ビルド時UI安全化・UnityVideoPlayerフォールバック・ランタイムURLオーバーライド回帰テスト
             Check("Build UI Fix: DirectionListSync uses Prefab-safe SyncDirectionSW",
