@@ -176,13 +176,7 @@ namespace AppleteaSystems.StageSyncSystem
         [Tooltip("メインUI下部の停止ボタンラベル")]
         Text _stopButtonText;
 
-        [Header("Host Offload Assignment UI (1-Slot)")]
-        [SerializeField] Button _hostSlotButton;
-        [SerializeField] Text _hostSlotValueText;
-        [SerializeField] Image _hostSlotBgImage;
-        [SerializeField] Button _hostClearButton;
-        [SerializeField] GameObject _unusedSlotCard1;
-        [SerializeField] GameObject _unusedSlotCard2;
+        [Header("Host Offload Assignment UI (Direct PlayerList)")]
         [SerializeField] Text _beaconPickerHeaderText;
         [SerializeField] Text _beaconPageText;
         [SerializeField] Button _beaconAssignSelfButton;
@@ -410,15 +404,6 @@ namespace AppleteaSystems.StageSyncSystem
                 _urlOverridePanel.SetActive(false);
             }
 
-            if (_unusedSlotCard1 != null && _unusedSlotCard1.activeSelf)
-            {
-                _unusedSlotCard1.SetActive(false);
-            }
-            if (_unusedSlotCard2 != null && _unusedSlotCard2.activeSelf)
-            {
-                _unusedSlotCard2.SetActive(false);
-            }
-
             // Force Launch用の2つのToggleは独立したON/OFFスイッチとして動作させるためToggleGroupから切り離す
             if (_ignoreThresholdToggle != null && _ignoreThresholdToggle.group != null)
             {
@@ -506,10 +491,19 @@ namespace AppleteaSystems.StageSyncSystem
             {
                 RequestSerialization();
             }
+            RefreshBeaconPlayerList();
+            RefreshBeaconAssignmentUI();
         }
 
         public override void OnPlayerLeft(VRCPlayerApi player)
         {
+            if (Utilities.IsValid(player) && player.playerId == _syncedHostPlayerId && Networking.IsOwner(gameObject))
+            {
+                _syncedHostPlayerId = -1;
+                RequestSerialization();
+            }
+            RefreshBeaconPlayerList();
+            RefreshBeaconAssignmentUI();
         }
 
         public override void OnDeserialization()
@@ -539,7 +533,6 @@ namespace AppleteaSystems.StageSyncSystem
             }
 
             ApplyAllToUIAndCore();
-            ApplyHostAssignmentToCore();
             RefreshBeaconAssignmentUI();
         }
 
@@ -598,6 +591,16 @@ namespace AppleteaSystems.StageSyncSystem
 
             if (_autoUnityFallbackToggle != null) _autoUnityFallbackToggle.interactable = canEditSettings;
             if (_forceUnityVideoPlayerToggle != null) _forceUnityVideoPlayerToggle.interactable = canEditSettings;
+
+            if (_beaconAssignSelfButton != null) _beaconAssignSelfButton.interactable = canEditSettings;
+            if (_beaconResetAllButton != null) _beaconResetAllButton.interactable = canEditSettings;
+            if (_beaconPlayerButtons != null)
+            {
+                for (int i = 0; i < _beaconPlayerButtons.Length; i++)
+                {
+                    if (_beaconPlayerButtons[i] != null) _beaconPlayerButtons[i].interactable = canEditSettings;
+                }
+            }
 
             RefreshUrlOverrideUI();
 
@@ -1921,14 +1924,10 @@ namespace AppleteaSystems.StageSyncSystem
 
         #region Host Offload Assignment UI
 
-        public void OnSelectBeaconSlot0()
+        public int ToggleHostSelectionPure(int currentHostId, int clickedPlayerId)
         {
-            RefreshBeaconAssignmentUI();
-        }
-
-        public void OnClearBeaconSlot0()
-        {
-            SetHostPlayerId(-1);
+            if (clickedPlayerId < 0) return -1;
+            return currentHostId == clickedPlayerId ? -1 : clickedPlayerId;
         }
 
         public void OnBeaconAssignSelfClicked()
@@ -1971,35 +1970,43 @@ namespace AppleteaSystems.StageSyncSystem
             }
         }
 
-        public void OnBeaconPlayer0Clicked() { OnBeaconPlayerButtonClicked(0); }
-        public void OnBeaconPlayer1Clicked() { OnBeaconPlayerButtonClicked(1); }
-        public void OnBeaconPlayer2Clicked() { OnBeaconPlayerButtonClicked(2); }
-        public void OnBeaconPlayer3Clicked() { OnBeaconPlayerButtonClicked(3); }
-        public void OnBeaconPlayer4Clicked() { OnBeaconPlayerButtonClicked(4); }
-        public void OnBeaconPlayer5Clicked() { OnBeaconPlayerButtonClicked(5); }
-        public void OnBeaconPlayer6Clicked() { OnBeaconPlayerButtonClicked(6); }
-        public void OnBeaconPlayer7Clicked() { OnBeaconPlayerButtonClicked(7); }
-
-        public void OnBeaconPlayerButtonClicked(int buttonIndex)
+        public void OnBeaconPlayerButtonClicked()
         {
+            InitializeIfNeeded();
+            if (!_canOperateUI || IsSettingsLocked) return;
+            int row = FindBeaconPlayerSender();
+            if (row < 0) return;
+
             int pageSize = _beaconPlayerButtons != null && _beaconPlayerButtons.Length > 0 ? _beaconPlayerButtons.Length : 8;
-            int dataIndex = _beaconPlayerPage * pageSize + buttonIndex;
-            if (dataIndex >= 0 && dataIndex < _cachedPlayerIds.Length)
-            {
-                SetHostPlayerId(_cachedPlayerIds[dataIndex]);
-            }
+            int dataIndex = _beaconPlayerPage * pageSize + row;
+            if (dataIndex < 0 || dataIndex >= _cachedPlayerIds.Length) return;
+
+            int currentHostId = _sssCore != null ? _sssCore.DesignatedHostPlayerId : _syncedHostPlayerId;
+            int nextHostId = ToggleHostSelectionPure(currentHostId, _cachedPlayerIds[dataIndex]);
+            SetHostPlayerId(nextHostId);
         }
 
-        public void OnDelayCalculationTabChanged(bool isOn)
+        private int FindBeaconPlayerSender()
         {
-            if (isOn)
+            if (_beaconPlayerButtons == null) return -1;
+            for (int i = 0; i < _beaconPlayerButtons.Length; i++)
             {
-                SendCustomEventDelayedFrames(nameof(OnDelayCalculationTabOpenedDelayed), 1);
+                if (_beaconPlayerButtons[i] != null && !_beaconPlayerButtons[i].enabled)
+                {
+                    return i;
+                }
             }
+            return -1;
+        }
+
+        public void OnDelayCalculationTabChanged()
+        {
+            SendCustomEventDelayedFrames(nameof(OnDelayCalculationTabOpenedDelayed), 1);
         }
 
         public void OnDelayCalculationTabOpenedDelayed()
         {
+            InitializeIfNeeded();
             RefreshBeaconPlayerList();
             RefreshBeaconAssignmentUI();
         }
@@ -2026,6 +2033,13 @@ namespace AppleteaSystems.StageSyncSystem
         private void RefreshBeaconPlayerList()
         {
             int count = VRCPlayerApi.GetPlayerCount();
+            if (count <= 0)
+            {
+                _cachedPlayerIds = new int[0];
+                _cachedPlayerNames = new string[0];
+                return;
+            }
+
             VRCPlayerApi[] players = new VRCPlayerApi[count];
             VRCPlayerApi.GetPlayers(players);
 
@@ -2047,32 +2061,39 @@ namespace AppleteaSystems.StageSyncSystem
                     idx++;
                 }
             }
+
+            for (int i = 1; i < _cachedPlayerIds.Length; i++)
+            {
+                int keyId = _cachedPlayerIds[i];
+                string keyName = _cachedPlayerNames[i];
+                int j = i - 1;
+                while (j >= 0 && _cachedPlayerIds[j] > keyId)
+                {
+                    _cachedPlayerIds[j + 1] = _cachedPlayerIds[j];
+                    _cachedPlayerNames[j + 1] = _cachedPlayerNames[j];
+                    j--;
+                }
+                _cachedPlayerIds[j + 1] = keyId;
+                _cachedPlayerNames[j + 1] = keyName;
+            }
         }
 
         public void RefreshBeaconAssignmentUI()
         {
             int hostId = _sssCore != null ? _sssCore.DesignatedHostPlayerId : _syncedHostPlayerId;
-            if (_hostSlotValueText != null)
+            if (_beaconPickerHeaderText != null)
             {
                 if (hostId < 0)
                 {
-                    _hostSlotValueText.text = "Auto (Caller)";
+                    _beaconPickerHeaderText.text = "現在の担当 : Auto (未指定)";
                 }
                 else
                 {
                     VRCPlayerApi host = VRCPlayerApi.GetPlayerById(hostId);
-                    _hostSlotValueText.text = Utilities.IsValid(host) ? $"{host.displayName} (#{hostId})" : $"#{hostId}";
+                    _beaconPickerHeaderText.text = Utilities.IsValid(host)
+                        ? $"現在の担当 : {host.displayName} (#{hostId})"
+                        : $"現在の担当 : #{hostId}";
                 }
-            }
-
-            if (_hostSlotBgImage != null)
-            {
-                _hostSlotBgImage.color = hostId >= 0 ? new Color(0.18f, 0.36f, 0.24f, 0.9f) : new Color(0.18f, 0.18f, 0.22f, 0.9f);
-            }
-
-            if (_beaconPickerHeaderText != null)
-            {
-                _beaconPickerHeaderText.text = "Backstage Host Offload (1 Slot)";
             }
 
             if (_beaconPlayerButtons == null || _beaconPlayerButtons.Length == 0) return;
@@ -2087,6 +2108,7 @@ namespace AppleteaSystems.StageSyncSystem
                 _beaconPageText.text = $"{_beaconPlayerPage + 1} / {totalPages}";
             }
 
+            bool canEdit = _canOperateUI && !IsSettingsLocked;
             for (int i = 0; i < pageSize; i++)
             {
                 Button btn = _beaconPlayerButtons[i];
@@ -2094,8 +2116,25 @@ namespace AppleteaSystems.StageSyncSystem
                 int dataIndex = _beaconPlayerPage * pageSize + i;
                 if (dataIndex < _cachedPlayerIds.Length)
                 {
-                    if (btn != null) btn.gameObject.SetActive(true);
-                    if (txt != null) txt.text = $"{_cachedPlayerNames[dataIndex]} (#{_cachedPlayerIds[dataIndex]})";
+                    bool isSelected = _cachedPlayerIds[dataIndex] == hostId;
+                    if (btn != null)
+                    {
+                        btn.gameObject.SetActive(true);
+                        btn.interactable = canEdit;
+                        Image bg = btn.GetComponent<Image>();
+                        if (bg != null)
+                        {
+                            bg.color = isSelected
+                                ? new Color(0.18f, 0.48f, 0.28f, 1f)
+                                : new Color(0.3019608f, 0.3019608f, 0.3019608f, 1f);
+                        }
+                    }
+                    if (txt != null)
+                    {
+                        txt.text = isSelected
+                            ? $"✓ {_cachedPlayerNames[dataIndex]} (#{_cachedPlayerIds[dataIndex]})"
+                            : $"{_cachedPlayerNames[dataIndex]} (#{_cachedPlayerIds[dataIndex]})";
+                    }
                 }
                 else
                 {

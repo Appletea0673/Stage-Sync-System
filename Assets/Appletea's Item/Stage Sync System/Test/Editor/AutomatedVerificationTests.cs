@@ -366,6 +366,10 @@ namespace AppleteaSystems.StageSyncSystem
                 SSSUIController testUi = hostTestGo.AddComponent<SSSUIController>();
                 testUi.RefreshBeaconAssignmentUI();
                 Check("Host Offload: RefreshBeaconAssignmentUI() safe without wired refs", true);
+                Check("Host Offload: ToggleHostSelectionPure(-1, 5) == 5", testUi.ToggleHostSelectionPure(-1, 5) == 5);
+                Check("Host Offload: ToggleHostSelectionPure(5, 5) == -1", testUi.ToggleHostSelectionPure(5, 5) == -1);
+                Check("Host Offload: ToggleHostSelectionPure(5, 7) == 7", testUi.ToggleHostSelectionPure(5, 7) == 7);
+                Check("Host Offload: ToggleHostSelectionPure(5, -1) == -1", testUi.ToggleHostSelectionPure(5, -1) == -1);
             }
             finally
             {

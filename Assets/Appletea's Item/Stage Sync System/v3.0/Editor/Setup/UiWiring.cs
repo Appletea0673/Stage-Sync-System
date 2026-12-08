@@ -256,105 +256,82 @@ namespace AppleteaSystems.StageSyncSystem
 
         public static void SetupHostOffloadUI(Transform root, SerializedObject uiSO, VRC.Udon.UdonBehaviour uiUdon)
         {
-            if (root == null || uiSO == null) return;
-            Transform secTrans = root.Find("UI/Canvas/Panel/Settings Menu/Delay Calculation/BeaconAssignmentSection");
+            if (root == null || uiSO == null || uiUdon == null) return;
+            Transform delayCalcRoot = root.Find("UI/Canvas/Panel/Settings Menu/Delay Calculation");
+            Transform secTrans = delayCalcRoot != null ? delayCalcRoot.Find("BeaconAssignmentSection") : null;
             if (secTrans == null) return;
 
+            Transform actTrans = secTrans.Find("ActionRow") ?? HierarchyFindUtility.FindDescendantByName(secTrans, "ActionRow");
+            Text hdrTxt = actTrans != null ? HierarchyFindUtility.FindComponent<Text>(actTrans, "PickerHeader") : null;
+            Button selfBtn = actTrans != null ? HierarchyFindUtility.FindComponent<Button>(actTrans, "AssignSelfBtn") : null;
+            Button resetBtn = actTrans != null ? HierarchyFindUtility.FindComponent<Button>(actTrans, "ResetAllBtn") : null;
+            Button refreshBtn = actTrans != null ? HierarchyFindUtility.FindComponent<Button>(actTrans, "RefreshBtn") : null;
+
+            Button[] playerBtns = new Button[8];
+            Text[] playerBtnTexts = new Text[8];
+            for (int r = 0; r < 8; r++)
+            {
+                Transform rowTrans = HierarchyFindUtility.FindDescendantByName(secTrans, $"PlayerRow_{r}");
+                if (rowTrans == null) continue;
+                Button rowBtn = rowTrans.GetComponent<Button>();
+                playerBtns[r] = rowBtn;
+                playerBtnTexts[r] = rowBtn != null ? rowBtn.GetComponentInChildren<Text>(true) : null;
+            }
+
+            Transform pageRowTrans = secTrans.Find("PaginationRow") ?? HierarchyFindUtility.FindDescendantByName(secTrans, "PaginationRow");
+            Button prevBtn = pageRowTrans != null ? HierarchyFindUtility.FindComponent<Button>(pageRowTrans, "PrevPageBtn") : null;
+            Text pageTxt = pageRowTrans != null ? HierarchyFindUtility.FindComponent<Text>(pageRowTrans, "PageText") : null;
+            Button nextBtn = pageRowTrans != null ? HierarchyFindUtility.FindComponent<Button>(pageRowTrans, "NextPageBtn") : null;
+
             uiSO.Update();
-
-            Transform slot0 = secTrans.Find("SlotCard_0");
-            if (slot0 != null)
-            {
-                SetPropIfNull(uiSO, "_hostSlotButton", slot0.GetComponent<Button>());
-                SetPropIfNull(uiSO, "_hostSlotBgImage", slot0.GetComponent<Image>());
-                Transform valTrans = slot0.Find("Value");
-                if (valTrans != null) SetPropIfNull(uiSO, "_hostSlotValueText", valTrans.GetComponent<Text>());
-                Transform clrTrans = slot0.Find("ClearButton");
-                if (clrTrans != null)
-                {
-                    Button clrBtn = clrTrans.GetComponent<Button>();
-                    SetPropIfNull(uiSO, "_hostClearButton", clrBtn);
-                    WireButton(clrBtn, uiUdon, "OnClearBeaconSlot0");
-                }
-                WireButton(slot0.GetComponent<Button>(), uiUdon, "OnSelectBeaconSlot0");
-            }
-
-            Transform slot1 = secTrans.Find("SlotCard_1");
-            if (slot1 != null) SetPropIfNull(uiSO, "_unusedSlotCard1", slot1.gameObject);
-            Transform slot2 = secTrans.Find("SlotCard_2");
-            if (slot2 != null) SetPropIfNull(uiSO, "_unusedSlotCard2", slot2.gameObject);
-
-            Transform headerTrans = secTrans.Find("PickerHeader");
-            if (headerTrans != null) SetPropIfNull(uiSO, "_beaconPickerHeaderText", headerTrans.GetComponent<Text>());
-
-            Transform actionRow = secTrans.Find("ActionRow");
-            if (actionRow != null)
-            {
-                WireActionButton(actionRow, "AssignSelfButton", "_beaconAssignSelfButton", uiSO, uiUdon, "OnBeaconAssignSelfClicked");
-                WireActionButton(actionRow, "ResetAllButton", "_beaconResetAllButton", uiSO, uiUdon, "OnBeaconResetAllClicked");
-                WireActionButton(actionRow, "RefreshButton", "_beaconRefreshButton", uiSO, uiUdon, "OnBeaconRefreshClicked");
-            }
-
-            Transform pageRow = secTrans.Find("PaginationRow");
-            if (pageRow != null)
-            {
-                WireActionButton(pageRow, "PrevButton", "_beaconPrevPageButton", uiSO, uiUdon, "OnBeaconPrevPageClicked");
-                WireActionButton(pageRow, "NextButton", "_beaconNextPageButton", uiSO, uiUdon, "OnBeaconNextPageClicked");
-                Transform pageTxt = pageRow.Find("PageText");
-                if (pageTxt != null) SetPropIfNull(uiSO, "_beaconPageText", pageTxt.GetComponent<Text>());
-            }
-
-            SerializedProperty btnsProp = uiSO.FindProperty("_beaconPlayerButtons");
-            SerializedProperty txtsProp = uiSO.FindProperty("_beaconPlayerButtonTexts");
-            if (btnsProp != null && txtsProp != null)
-            {
-                btnsProp.arraySize = 8;
-                txtsProp.arraySize = 8;
-                for (int i = 0; i < 8; i++)
-                {
-                    Transform row = secTrans.Find($"PlayerRow_{i}");
-                    if (row == null) continue;
-                    Button btn = row.GetComponent<Button>();
-                    Text txt = row.GetComponentInChildren<Text>(true);
-                    btnsProp.GetArrayElementAtIndex(i).objectReferenceValue = btn;
-                    txtsProp.GetArrayElementAtIndex(i).objectReferenceValue = txt;
-                    WireButton(btn, uiUdon, $"OnBeaconPlayer{i}Clicked");
-                }
-            }
-
+            SerializedAssignUtility.ResolveRef(uiSO, "_beaconPickerHeaderText", hdrTxt);
+            SerializedAssignUtility.ResolveRef(uiSO, "_beaconPageText", pageTxt);
+            selfBtn = SerializedAssignUtility.ResolveRef(uiSO, "_beaconAssignSelfButton", selfBtn);
+            resetBtn = SerializedAssignUtility.ResolveRef(uiSO, "_beaconResetAllButton", resetBtn);
+            refreshBtn = SerializedAssignUtility.ResolveRef(uiSO, "_beaconRefreshButton", refreshBtn);
+            prevBtn = SerializedAssignUtility.ResolveRef(uiSO, "_beaconPrevPageButton", prevBtn);
+            nextBtn = SerializedAssignUtility.ResolveRef(uiSO, "_beaconNextPageButton", nextBtn);
+            playerBtns = SerializedAssignUtility.ResolveObjectArray(uiSO.FindProperty("_beaconPlayerButtons"), playerBtns);
+            SerializedAssignUtility.ResolveObjectArray(uiSO.FindProperty("_beaconPlayerButtonTexts"), playerBtnTexts);
             uiSO.ApplyModifiedPropertiesWithoutUndo();
-        }
 
-        private static void SetPropIfNull(SerializedObject so, string propName, Object value)
-        {
-            if (value == null) return;
-            SerializedProperty prop = so.FindProperty(propName);
-            if (prop != null && prop.objectReferenceValue == null)
+            UiEventWiringUtility.ConfigureButtonForUdon(selfBtn, uiUdon, "OnBeaconAssignSelfClicked");
+            UiEventWiringUtility.ConfigureButtonForUdon(resetBtn, uiUdon, "OnBeaconResetAllClicked");
+            UiEventWiringUtility.ConfigureButtonForUdon(refreshBtn, uiUdon, "OnBeaconRefreshClicked");
+            for (int r = 0; r < playerBtns.Length; r++)
             {
-                prop.objectReferenceValue = value;
+                UiEventWiringUtility.ConfigureDirectionSWTemplateButton(playerBtns[r], uiUdon, "OnBeaconPlayerButtonClicked");
             }
-        }
+            UiEventWiringUtility.ConfigureButtonForUdon(prevBtn, uiUdon, "OnBeaconPrevPageClicked");
+            UiEventWiringUtility.ConfigureButtonForUdon(nextBtn, uiUdon, "OnBeaconNextPageClicked");
 
-        private static void WireActionButton(Transform parent, string childName, string propName, SerializedObject so, VRC.Udon.UdonBehaviour udon, string eventName)
-        {
-            Transform t = parent.Find(childName);
-            if (t == null) return;
-            Button btn = t.GetComponent<Button>();
-            SetPropIfNull(so, propName, btn);
-            WireButton(btn, udon, eventName);
-        }
-
-        private static void WireButton(Button btn, VRC.Udon.UdonBehaviour udon, string eventName)
-        {
-            if (btn == null || udon == null) return;
-            for (int i = 0; i < btn.onClick.GetPersistentEventCount(); i++)
+            Transform settingTabs = root.Find("UI/Canvas/Panel/Settings Menu/Setting Tabs");
+            if (settingTabs != null)
             {
-                if (btn.onClick.GetPersistentTarget(i) == udon && btn.onClick.GetPersistentMethodName(i) == "SendCustomEvent")
+                Toggle delayTabToggle = HierarchyFindUtility.FindToggleTargetingObject(settingTabs, delayCalcRoot != null ? delayCalcRoot.gameObject : null)
+                    ?? HierarchyFindUtility.GetChildComponent<Toggle>(settingTabs, 2);
+                if (delayTabToggle != null)
                 {
-                    return;
+                    SerializedObject tabSO = new SerializedObject(delayTabToggle);
+                    tabSO.Update();
+                    UiEventWiringUtility.EnsurePersistentSendCustomEvent(tabSO, "onValueChanged.m_PersistentCalls.m_Calls", uiUdon, "OnDelayCalculationTabChanged");
+                    tabSO.ApplyModifiedPropertiesWithoutUndo();
                 }
             }
-            UnityEditor.Events.UnityEventTools.AddStringPersistentListener(btn.onClick, udon.SendCustomEvent, eventName);
+
+            Transform windowSwitch = root.Find("UI/Canvas/Panel/Window Switch");
+            Transform settingsMenuTrans = root.Find("UI/Canvas/Panel/Settings Menu");
+            if (windowSwitch != null && settingsMenuTrans != null)
+            {
+                Toggle settingsSwitchToggle = HierarchyFindUtility.FindToggleTargetingObject(windowSwitch, settingsMenuTrans.gameObject);
+                if (settingsSwitchToggle != null)
+                {
+                    SerializedObject swSO = new SerializedObject(settingsSwitchToggle);
+                    swSO.Update();
+                    UiEventWiringUtility.EnsurePersistentSendCustomEvent(swSO, "onValueChanged.m_PersistentCalls.m_Calls", uiUdon, "OnDelayCalculationTabChanged");
+                    swSO.ApplyModifiedPropertiesWithoutUndo();
+                }
+            }
         }
     }
 }
