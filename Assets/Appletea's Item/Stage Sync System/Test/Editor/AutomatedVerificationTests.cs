@@ -348,6 +348,30 @@ namespace AppleteaSystems.StageSyncSystem
                 Check("Serialization Snapshot: SSSIwaSyncBridge present", mainPrefab.GetComponentInChildren<SSSIwaSyncBridge>(true) != null);
             }
 
+            // Host Offload (1-Slot) checks
+            GameObject hostTestGo = new GameObject("HostOffloadTest");
+            try
+            {
+                SSSCore testCore = hostTestGo.AddComponent<SSSCore>();
+                Check("Host Offload: ShouldDelegateToDesignatedHostPure(-1) is false", !testCore.ShouldDelegateToDesignatedHostPure(1, -1, true));
+                Check("Host Offload: ShouldDelegateToDesignatedHostPure(local==host) is false", !testCore.ShouldDelegateToDesignatedHostPure(2, 2, true));
+                Check("Host Offload: ShouldDelegateToDesignatedHostPure(host absent) is false", !testCore.ShouldDelegateToDesignatedHostPure(1, 2, false));
+                Check("Host Offload: ShouldDelegateToDesignatedHostPure(host active & != local) is true", testCore.ShouldDelegateToDesignatedHostPure(1, 2, true));
+
+                testCore.SetDesignatedHost(5);
+                Check("Host Offload: SetDesignatedHost(5) updates DesignatedHostPlayerId", testCore.DesignatedHostPlayerId == 5);
+                testCore.SetDesignatedHost(-1);
+                Check("Host Offload: SetDesignatedHost(-1) resets DesignatedHostPlayerId", testCore.DesignatedHostPlayerId == -1);
+
+                SSSUIController testUi = hostTestGo.AddComponent<SSSUIController>();
+                testUi.RefreshBeaconAssignmentUI();
+                Check("Host Offload: RefreshBeaconAssignmentUI() safe without wired refs", true);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(hostTestGo);
+            }
+
             sb.AppendLine();
             sb.AppendLine($"**Summary**: {passed} Passed, {failed} Failed.");
             string report = sb.ToString();

@@ -189,7 +189,7 @@ namespace AppleteaSystems.StageSyncSystem
 
                 SetupMainUIPlaybackControls(root, uiController, uiSO, uiUdon);
                 SetupOptionalUrlOverrideUI(root, uiController, uiSO, uiUdon);
-                ResolveLegacyBeaconSection(root, uiSO);
+                SetupHostOffloadUI(root, uiSO, uiUdon);
             }
 
             if (dirControllerSO != null)
@@ -254,18 +254,107 @@ namespace AppleteaSystems.StageSyncSystem
             UiEventWiringUtility.ConfigureUrlInputForUdon(urlInput, uiUdon, "OnUrlOverrideInputEndEdit");
         }
 
-        public static void ResolveLegacyBeaconSection(Transform root, SerializedObject uiSO)
+        public static void SetupHostOffloadUI(Transform root, SerializedObject uiSO, VRC.Udon.UdonBehaviour uiUdon)
         {
             if (root == null || uiSO == null) return;
             Transform secTrans = root.Find("UI/Canvas/Panel/Settings Menu/Delay Calculation/BeaconAssignmentSection");
             if (secTrans == null) return;
+
             uiSO.Update();
-            SerializedProperty prop = uiSO.FindProperty("_legacyBeaconSection");
+
+            Transform slot0 = secTrans.Find("SlotCard_0");
+            if (slot0 != null)
+            {
+                SetPropIfNull(uiSO, "_hostSlotButton", slot0.GetComponent<Button>());
+                SetPropIfNull(uiSO, "_hostSlotBgImage", slot0.GetComponent<Image>());
+                Transform valTrans = slot0.Find("Value");
+                if (valTrans != null) SetPropIfNull(uiSO, "_hostSlotValueText", valTrans.GetComponent<Text>());
+                Transform clrTrans = slot0.Find("ClearButton");
+                if (clrTrans != null)
+                {
+                    Button clrBtn = clrTrans.GetComponent<Button>();
+                    SetPropIfNull(uiSO, "_hostClearButton", clrBtn);
+                    WireButton(clrBtn, uiUdon, "OnClearBeaconSlot0");
+                }
+                WireButton(slot0.GetComponent<Button>(), uiUdon, "OnSelectBeaconSlot0");
+            }
+
+            Transform slot1 = secTrans.Find("SlotCard_1");
+            if (slot1 != null) SetPropIfNull(uiSO, "_unusedSlotCard1", slot1.gameObject);
+            Transform slot2 = secTrans.Find("SlotCard_2");
+            if (slot2 != null) SetPropIfNull(uiSO, "_unusedSlotCard2", slot2.gameObject);
+
+            Transform headerTrans = secTrans.Find("PickerHeader");
+            if (headerTrans != null) SetPropIfNull(uiSO, "_beaconPickerHeaderText", headerTrans.GetComponent<Text>());
+
+            Transform actionRow = secTrans.Find("ActionRow");
+            if (actionRow != null)
+            {
+                WireActionButton(actionRow, "AssignSelfButton", "_beaconAssignSelfButton", uiSO, uiUdon, "OnBeaconAssignSelfClicked");
+                WireActionButton(actionRow, "ResetAllButton", "_beaconResetAllButton", uiSO, uiUdon, "OnBeaconResetAllClicked");
+                WireActionButton(actionRow, "RefreshButton", "_beaconRefreshButton", uiSO, uiUdon, "OnBeaconRefreshClicked");
+            }
+
+            Transform pageRow = secTrans.Find("PaginationRow");
+            if (pageRow != null)
+            {
+                WireActionButton(pageRow, "PrevButton", "_beaconPrevPageButton", uiSO, uiUdon, "OnBeaconPrevPageClicked");
+                WireActionButton(pageRow, "NextButton", "_beaconNextPageButton", uiSO, uiUdon, "OnBeaconNextPageClicked");
+                Transform pageTxt = pageRow.Find("PageText");
+                if (pageTxt != null) SetPropIfNull(uiSO, "_beaconPageText", pageTxt.GetComponent<Text>());
+            }
+
+            SerializedProperty btnsProp = uiSO.FindProperty("_beaconPlayerButtons");
+            SerializedProperty txtsProp = uiSO.FindProperty("_beaconPlayerButtonTexts");
+            if (btnsProp != null && txtsProp != null)
+            {
+                btnsProp.arraySize = 8;
+                txtsProp.arraySize = 8;
+                for (int i = 0; i < 8; i++)
+                {
+                    Transform row = secTrans.Find($"PlayerRow_{i}");
+                    if (row == null) continue;
+                    Button btn = row.GetComponent<Button>();
+                    Text txt = row.GetComponentInChildren<Text>(true);
+                    btnsProp.GetArrayElementAtIndex(i).objectReferenceValue = btn;
+                    txtsProp.GetArrayElementAtIndex(i).objectReferenceValue = txt;
+                    WireButton(btn, uiUdon, $"OnBeaconPlayer{i}Clicked");
+                }
+            }
+
+            uiSO.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        private static void SetPropIfNull(SerializedObject so, string propName, Object value)
+        {
+            if (value == null) return;
+            SerializedProperty prop = so.FindProperty(propName);
             if (prop != null && prop.objectReferenceValue == null)
             {
-                prop.objectReferenceValue = secTrans.gameObject;
-                uiSO.ApplyModifiedPropertiesWithoutUndo();
+                prop.objectReferenceValue = value;
             }
+        }
+
+        private static void WireActionButton(Transform parent, string childName, string propName, SerializedObject so, VRC.Udon.UdonBehaviour udon, string eventName)
+        {
+            Transform t = parent.Find(childName);
+            if (t == null) return;
+            Button btn = t.GetComponent<Button>();
+            SetPropIfNull(so, propName, btn);
+            WireButton(btn, udon, eventName);
+        }
+
+        private static void WireButton(Button btn, VRC.Udon.UdonBehaviour udon, string eventName)
+        {
+            if (btn == null || udon == null) return;
+            for (int i = 0; i < btn.onClick.GetPersistentEventCount(); i++)
+            {
+                if (btn.onClick.GetPersistentTarget(i) == udon && btn.onClick.GetPersistentMethodName(i) == "SendCustomEvent")
+                {
+                    return;
+                }
+            }
+            UnityEditor.Events.UnityEventTools.AddStringPersistentListener(btn.onClick, udon.SendCustomEvent, eventName);
         }
     }
 }

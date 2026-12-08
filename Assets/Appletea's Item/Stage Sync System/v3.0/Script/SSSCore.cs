@@ -118,6 +118,11 @@ namespace AppleteaSystems.StageSyncSystem
         [UdonSynced]
         int _stageRepPerformerOffsetMs = 0;
 
+        [UdonSynced]
+        int _designatedHostPlayerId = -1;
+
+        public int DesignatedHostPlayerId => _designatedHostPlayerId;
+
         // Local Variables
         bool _isPerformer = false;
         bool _isInsidePerformerArea = false;
@@ -330,6 +335,38 @@ namespace AppleteaSystems.StageSyncSystem
             }
             DirectionObject dir = _directions[objectIndex];
             return dir != null && dir.videoURL != null ? dir.videoURL : VRCUrl.Empty;
+        }
+
+        public bool ShouldDelegateToDesignatedHostPure(int localPlayerId, int designatedHostId, bool designatedHostInInstance)
+        {
+            return designatedHostId >= 0 && designatedHostInInstance && localPlayerId != designatedHostId;
+        }
+
+        private bool IsDesignatedHostActive()
+        {
+            if (_designatedHostPlayerId < 0) return false;
+            VRCPlayerApi host = VRCPlayerApi.GetPlayerById(_designatedHostPlayerId);
+            return Utilities.IsValid(host);
+        }
+
+        public void SetDesignatedHost(int playerId)
+        {
+            int nextId = playerId >= 0 ? playerId : -1;
+            if (_designatedHostPlayerId == nextId) return;
+            TakeOwnership();
+            _designatedHostPlayerId = nextId;
+            RequestSerialization();
+            ClaimHostOwnershipIfDesignated();
+        }
+
+        private void ClaimHostOwnershipIfDesignated()
+        {
+            if (_designatedHostPlayerId < 0) return;
+            VRCPlayerApi local = Networking.LocalPlayer;
+            if (Utilities.IsValid(local) && local.playerId == _designatedHostPlayerId && !Networking.IsOwner(gameObject))
+            {
+                Networking.SetOwner(local, gameObject);
+            }
         }
 
         public bool HasOverrideVideoUrl(int objectIndex)
@@ -706,6 +743,14 @@ namespace AppleteaSystems.StageSyncSystem
                 RemoveFromList(_readyPlayerIds, leftId);
                 RemoveFromList(_failedPlayerIds, leftId);
                 _performerReportedOffsetsMs.Remove(leftId);
+                if (_designatedHostPlayerId == leftId)
+                {
+                    _designatedHostPlayerId = -1;
+                    if (Networking.IsOwner(gameObject))
+                    {
+                        RequestSerialization();
+                    }
+                }
             }
 
             if (_isStagePlaying && !_isWaitingForReady && _isStageOffsetLocked)
@@ -811,6 +856,12 @@ namespace AppleteaSystems.StageSyncSystem
                 _uiController.RefreshDelayStatusUI();
                 _uiController.RefreshPlaybackControlsUI();
                 _uiController.RefreshUrlOverrideUI();
+                _uiController.RefreshBeaconAssignmentUI();
+            }
+
+            if (!IsLoadingOrPlaying)
+            {
+                ClaimHostOwnershipIfDesignated();
             }
 
             if (_performerUIController != null)
@@ -864,6 +915,21 @@ namespace AppleteaSystems.StageSyncSystem
             LogStructuredEvent("StartHandling", $"obj={objectIndex}");
             if (_directions == null || objectIndex < 0 || objectIndex >= _directions.Length) return;
             if (_directions[objectIndex] == null) return;
+
+            VRCPlayerApi local = Networking.LocalPlayer;
+            int localId = Utilities.IsValid(local) ? local.playerId : -1;
+            if (ShouldDelegateToDesignatedHostPure(localId, _designatedHostPlayerId, IsDesignatedHostActive()))
+            {
+                VRCPlayerApi host = VRCPlayerApi.GetPlayerById(_designatedHostPlayerId);
+                if (Utilities.IsValid(host) && !Networking.IsOwner(host, gameObject))
+                {
+                    Networking.SetOwner(host, gameObject);
+                }
+                bool ignoreThreshold = _ignoreThresholdError;
+                bool ignorePerformer = _ignorePerformerError;
+                SendCustomNetworkEvent(NetworkEventTarget.Owner, nameof(NetRequestStartFromPerformer), objectIndex, ignoreThreshold, ignorePerformer);
+                return;
+            }
 
             // 起動させた人物がOwnerを取得
             TakeOwnership();
@@ -2708,6 +2774,7 @@ namespace AppleteaSystems.StageSyncSystem
             {
                 ScheduleRttPollIfNeeded();
             }
+            ClaimHostOwnershipIfDesignated();
         }
 
         #endregion

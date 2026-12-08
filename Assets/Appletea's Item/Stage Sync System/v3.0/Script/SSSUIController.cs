@@ -176,9 +176,28 @@ namespace AppleteaSystems.StageSyncSystem
         [Tooltip("メインUI下部の停止ボタンラベル")]
         Text _stopButtonText;
 
-        [Header("Legacy Beacon Section (Hidden at Runtime)")]
-        [SerializeField]
-        GameObject _legacyBeaconSection;
+        [Header("Host Offload Assignment UI (1-Slot)")]
+        [SerializeField] Button _hostSlotButton;
+        [SerializeField] Text _hostSlotValueText;
+        [SerializeField] Image _hostSlotBgImage;
+        [SerializeField] Button _hostClearButton;
+        [SerializeField] GameObject _unusedSlotCard1;
+        [SerializeField] GameObject _unusedSlotCard2;
+        [SerializeField] Text _beaconPickerHeaderText;
+        [SerializeField] Text _beaconPageText;
+        [SerializeField] Button _beaconAssignSelfButton;
+        [SerializeField] Button _beaconResetAllButton;
+        [SerializeField] Button _beaconRefreshButton;
+        [SerializeField] Button _beaconPrevPageButton;
+        [SerializeField] Button _beaconNextPageButton;
+        [SerializeField] Button[] _beaconPlayerButtons;
+        [SerializeField] Text[] _beaconPlayerButtonTexts;
+
+        [UdonSynced] int _syncedHostPlayerId = -1;
+        int _lockedHostPlayerId = -1;
+        int _beaconPlayerPage = 0;
+        int[] _cachedPlayerIds = new int[0];
+        string[] _cachedPlayerNames = new string[0];
 
         [Header("Video Fallback & Runtime URL Override UI (Optional)")]
         [SerializeField]
@@ -391,9 +410,13 @@ namespace AppleteaSystems.StageSyncSystem
                 _urlOverridePanel.SetActive(false);
             }
 
-            if (_legacyBeaconSection != null && _legacyBeaconSection.activeSelf)
+            if (_unusedSlotCard1 != null && _unusedSlotCard1.activeSelf)
             {
-                _legacyBeaconSection.SetActive(false);
+                _unusedSlotCard1.SetActive(false);
+            }
+            if (_unusedSlotCard2 != null && _unusedSlotCard2.activeSelf)
+            {
+                _unusedSlotCard2.SetActive(false);
             }
 
             // Force Launch用の2つのToggleは独立したON/OFFスイッチとして動作させるためToggleGroupから切り離す
@@ -504,6 +527,7 @@ namespace AppleteaSystems.StageSyncSystem
                 _syncedForceFallbackDelay = _lockedForceFallbackDelay;
                 _syncedAutoUnityFallback = _lockedAutoUnityFallback;
                 _syncedForceUnityVideoPlayer = _lockedForceUnityVideoPlayer;
+                _syncedHostPlayerId = _lockedHostPlayerId;
             }
 
             if (!string.IsNullOrEmpty(_syncedManualOrderPacked) && TryUnpackOrderString(_syncedManualOrderPacked, _manualOrderBuffer))
@@ -515,6 +539,8 @@ namespace AppleteaSystems.StageSyncSystem
             }
 
             ApplyAllToUIAndCore();
+            ApplyHostAssignmentToCore();
+            RefreshBeaconAssignmentUI();
         }
 
         public void SetOperatorInteractable(bool canOperate)
@@ -537,6 +563,7 @@ namespace AppleteaSystems.StageSyncSystem
                 _lockedForceFallbackDelay = _syncedForceFallbackDelay;
                 _lockedAutoUnityFallback = _syncedAutoUnityFallback;
                 _lockedForceUnityVideoPlayer = _syncedForceUnityVideoPlayer;
+                _lockedHostPlayerId = _syncedHostPlayerId;
             }
             _isSettingsLocked = locked;
             RefreshSettingsInteractableState();
@@ -1891,6 +1918,193 @@ namespace AppleteaSystems.StageSyncSystem
             if (c >= 'A' && c <= 'F') return c - 'A' + 10;
             return -1;
         }
+
+        #region Host Offload Assignment UI
+
+        public void OnSelectBeaconSlot0()
+        {
+            RefreshBeaconAssignmentUI();
+        }
+
+        public void OnClearBeaconSlot0()
+        {
+            SetHostPlayerId(-1);
+        }
+
+        public void OnBeaconAssignSelfClicked()
+        {
+            VRCPlayerApi local = Networking.LocalPlayer;
+            if (Utilities.IsValid(local))
+            {
+                SetHostPlayerId(local.playerId);
+            }
+        }
+
+        public void OnBeaconResetAllClicked()
+        {
+            SetHostPlayerId(-1);
+        }
+
+        public void OnBeaconRefreshClicked()
+        {
+            RefreshBeaconPlayerList();
+            RefreshBeaconAssignmentUI();
+        }
+
+        public void OnBeaconPrevPageClicked()
+        {
+            if (_beaconPlayerPage > 0)
+            {
+                _beaconPlayerPage--;
+                RefreshBeaconAssignmentUI();
+            }
+        }
+
+        public void OnBeaconNextPageClicked()
+        {
+            int pageSize = _beaconPlayerButtons != null && _beaconPlayerButtons.Length > 0 ? _beaconPlayerButtons.Length : 8;
+            int totalPages = Mathf.Max(1, Mathf.CeilToInt((float)_cachedPlayerIds.Length / pageSize));
+            if (_beaconPlayerPage + 1 < totalPages)
+            {
+                _beaconPlayerPage++;
+                RefreshBeaconAssignmentUI();
+            }
+        }
+
+        public void OnBeaconPlayer0Clicked() { OnBeaconPlayerButtonClicked(0); }
+        public void OnBeaconPlayer1Clicked() { OnBeaconPlayerButtonClicked(1); }
+        public void OnBeaconPlayer2Clicked() { OnBeaconPlayerButtonClicked(2); }
+        public void OnBeaconPlayer3Clicked() { OnBeaconPlayerButtonClicked(3); }
+        public void OnBeaconPlayer4Clicked() { OnBeaconPlayerButtonClicked(4); }
+        public void OnBeaconPlayer5Clicked() { OnBeaconPlayerButtonClicked(5); }
+        public void OnBeaconPlayer6Clicked() { OnBeaconPlayerButtonClicked(6); }
+        public void OnBeaconPlayer7Clicked() { OnBeaconPlayerButtonClicked(7); }
+
+        public void OnBeaconPlayerButtonClicked(int buttonIndex)
+        {
+            int pageSize = _beaconPlayerButtons != null && _beaconPlayerButtons.Length > 0 ? _beaconPlayerButtons.Length : 8;
+            int dataIndex = _beaconPlayerPage * pageSize + buttonIndex;
+            if (dataIndex >= 0 && dataIndex < _cachedPlayerIds.Length)
+            {
+                SetHostPlayerId(_cachedPlayerIds[dataIndex]);
+            }
+        }
+
+        public void OnDelayCalculationTabChanged(bool isOn)
+        {
+            if (isOn)
+            {
+                SendCustomEventDelayedFrames(nameof(OnDelayCalculationTabOpenedDelayed), 1);
+            }
+        }
+
+        public void OnDelayCalculationTabOpenedDelayed()
+        {
+            RefreshBeaconPlayerList();
+            RefreshBeaconAssignmentUI();
+        }
+
+        private void SetHostPlayerId(int playerId)
+        {
+            InitializeIfNeeded();
+            if (!_canOperateUI || IsSettingsLocked) return;
+            Networking.SetOwner(Networking.LocalPlayer, gameObject);
+            _syncedHostPlayerId = playerId >= 0 ? playerId : -1;
+            RequestSerialization();
+            ApplyHostAssignmentToCore();
+            RefreshBeaconAssignmentUI();
+        }
+
+        private void ApplyHostAssignmentToCore()
+        {
+            if (_sssCore != null)
+            {
+                _sssCore.SetDesignatedHost(_syncedHostPlayerId);
+            }
+        }
+
+        private void RefreshBeaconPlayerList()
+        {
+            int count = VRCPlayerApi.GetPlayerCount();
+            VRCPlayerApi[] players = new VRCPlayerApi[count];
+            VRCPlayerApi.GetPlayers(players);
+
+            int validCount = 0;
+            for (int i = 0; i < players.Length; i++)
+            {
+                if (Utilities.IsValid(players[i])) validCount++;
+            }
+
+            _cachedPlayerIds = new int[validCount];
+            _cachedPlayerNames = new string[validCount];
+            int idx = 0;
+            for (int i = 0; i < players.Length; i++)
+            {
+                if (Utilities.IsValid(players[i]))
+                {
+                    _cachedPlayerIds[idx] = players[i].playerId;
+                    _cachedPlayerNames[idx] = players[i].displayName;
+                    idx++;
+                }
+            }
+        }
+
+        public void RefreshBeaconAssignmentUI()
+        {
+            int hostId = _sssCore != null ? _sssCore.DesignatedHostPlayerId : _syncedHostPlayerId;
+            if (_hostSlotValueText != null)
+            {
+                if (hostId < 0)
+                {
+                    _hostSlotValueText.text = "Auto (Caller)";
+                }
+                else
+                {
+                    VRCPlayerApi host = VRCPlayerApi.GetPlayerById(hostId);
+                    _hostSlotValueText.text = Utilities.IsValid(host) ? $"{host.displayName} (#{hostId})" : $"#{hostId}";
+                }
+            }
+
+            if (_hostSlotBgImage != null)
+            {
+                _hostSlotBgImage.color = hostId >= 0 ? new Color(0.18f, 0.36f, 0.24f, 0.9f) : new Color(0.18f, 0.18f, 0.22f, 0.9f);
+            }
+
+            if (_beaconPickerHeaderText != null)
+            {
+                _beaconPickerHeaderText.text = "Backstage Host Offload (1 Slot)";
+            }
+
+            if (_beaconPlayerButtons == null || _beaconPlayerButtons.Length == 0) return;
+
+            int pageSize = _beaconPlayerButtons.Length;
+            int totalPages = Mathf.Max(1, Mathf.CeilToInt((float)_cachedPlayerIds.Length / pageSize));
+            if (_beaconPlayerPage >= totalPages) _beaconPlayerPage = totalPages - 1;
+            if (_beaconPlayerPage < 0) _beaconPlayerPage = 0;
+
+            if (_beaconPageText != null)
+            {
+                _beaconPageText.text = $"{_beaconPlayerPage + 1} / {totalPages}";
+            }
+
+            for (int i = 0; i < pageSize; i++)
+            {
+                Button btn = _beaconPlayerButtons[i];
+                Text txt = _beaconPlayerButtonTexts != null && i < _beaconPlayerButtonTexts.Length ? _beaconPlayerButtonTexts[i] : null;
+                int dataIndex = _beaconPlayerPage * pageSize + i;
+                if (dataIndex < _cachedPlayerIds.Length)
+                {
+                    if (btn != null) btn.gameObject.SetActive(true);
+                    if (txt != null) txt.text = $"{_cachedPlayerNames[dataIndex]} (#{_cachedPlayerIds[dataIndex]})";
+                }
+                else
+                {
+                    if (btn != null) btn.gameObject.SetActive(false);
+                }
+            }
+        }
+
+        #endregion
 
         #endregion
     }
