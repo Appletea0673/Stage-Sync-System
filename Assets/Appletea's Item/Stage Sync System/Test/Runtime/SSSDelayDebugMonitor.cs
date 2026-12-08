@@ -18,6 +18,9 @@ namespace AppleteaSystems.StageSyncSystem
         [SerializeField] private Text _debugText;
         [SerializeField] private Image _syncFlashImage;
         [SerializeField] private Image _videoFlashImage;
+        [SerializeField] private Button _popCorrToggleButton;
+        [SerializeField] private Text _popCorrToggleButtonText;
+        [SerializeField] private Image _popCorrToggleButtonImage;
         [SerializeField] private float _uiUpdateInterval = 0.05f;
         [SerializeField] private float _simSampleInterval = 0.25f;
 
@@ -230,6 +233,37 @@ namespace AppleteaSystems.StageSyncSystem
             text += $"PopCorr: <b>{(_sssCore.EnablePopulationCorrection ? "ON" : "OFF")}</b> | Applied/Est: <b>{_sssCore.AppliedPopulationCorrectionMs:F1}/{_sssCore.EstimatedPopulationCorrectionMs:F1} ms</b> | GroupDelay: <b>{_sssCore.PopulationGroupDelayMedianMs:F1} ms</b> (IQR:{_sssCore.PopulationGroupDelayIqrMs:F1}) | Upd/Recv: <b>{_sssCore.PopulationUpdateIntervalMs:F0}/{_sssCore.PopulationReceiveIntervalMs:F0} ms</b>";
 
             _debugText.text = text;
+            RefreshPopCorrToggleButton();
+        }
+
+        public void OnTogglePopulationCorrectionClicked()
+        {
+            if (_sssCore == null || _sssCore.IsLoadingOrPlaying) return;
+            _sssCore.TogglePopulationCorrection();
+            RefreshPopCorrToggleButton();
+        }
+
+        private void RefreshPopCorrToggleButton()
+        {
+            if (_sssCore == null) return;
+            bool enabled = _sssCore.EnablePopulationCorrection;
+            bool locked = _sssCore.IsLoadingOrPlaying;
+            if (_popCorrToggleButton != null)
+            {
+                _popCorrToggleButton.interactable = !locked;
+            }
+            if (_popCorrToggleButtonImage != null)
+            {
+                _popCorrToggleButtonImage.color = enabled
+                    ? new Color(0.15f, 0.52f, 0.28f, 0.95f)
+                    : new Color(0.24f, 0.27f, 0.34f, 0.95f);
+            }
+            if (_popCorrToggleButtonText != null)
+            {
+                _popCorrToggleButtonText.text = enabled
+                    ? "人数補正: ON (クリックでOFF)"
+                    : "人数補正: OFF (クリックでON)";
+            }
         }
     }
 }

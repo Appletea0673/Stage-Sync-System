@@ -375,6 +375,11 @@ namespace AppleteaSystems.StageSyncSystem
                 Check("PopCorr: 15P crowd 315ms IQR=4ms returns 36ms", Mathf.Approximately(testCore.ComputePopulationCorrectionMsPure(15, 6, 9, 5, 315f, 4f, 210f, 25f, 0.5f, 40f, 65f), 36f));
                 Check("PopCorr: high spread IQR=45ms returns 0", Mathf.Approximately(testCore.ComputePopulationCorrectionMsPure(15, 6, 9, 5, 315f, 45f, 210f, 25f, 0.5f, 40f, 65f), 0f));
                 Check("PopCorr: cap enforcement 600ms returns 65ms", Mathf.Approximately(testCore.ComputePopulationCorrectionMsPure(15, 6, 9, 5, 600f, 0f, 210f, 25f, 0.5f, 40f, 65f), 65f));
+                Check("PopCorr: EnablePopulationCorrection defaults to false", !testCore.EnablePopulationCorrection);
+                testCore.SetPopulationCorrectionEnabled(true);
+                Check("PopCorr: SetPopulationCorrectionEnabled(true) enables it", testCore.EnablePopulationCorrection);
+                testCore.TogglePopulationCorrection();
+                Check("PopCorr: TogglePopulationCorrection() disables it", !testCore.EnablePopulationCorrection);
 
                 SSSUIController testUi = hostTestGo.AddComponent<SSSUIController>();
                 testUi.RefreshBeaconAssignmentUI();

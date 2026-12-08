@@ -202,7 +202,7 @@ namespace AppleteaSystems.StageSyncSystem
         int _lastReportedPerformerOffsetMs = -99999;
 
         [Header("Population Correction (Experimental / Phase 3)")]
-        [SerializeField] bool _enablePopulationCorrection = false;
+        [UdonSynced, SerializeField] bool _enablePopulationCorrection = false;
         [SerializeField] int _populationMinPlayers = 6;
         [SerializeField] float _populationBaseGroupDelayMs = 210f;
         [SerializeField] float _populationDeadbandMs = 25f;
@@ -891,6 +891,10 @@ namespace AppleteaSystems.StageSyncSystem
             if (!IsLoadingOrPlaying)
             {
                 ClaimHostOwnershipIfDesignated();
+                _appliedPopulationCorrectionMs = (_enablePopulationCorrection && !_isPerformer && !IsCurrentlyUsingFallbackDelay())
+                    ? _estimatedPopulationCorrectionMs
+                    : 0f;
+                ApplyOffset();
             }
 
             if (_performerUIController != null)
@@ -2834,6 +2838,26 @@ namespace AppleteaSystems.StageSyncSystem
             _appliedPopulationCorrectionMs = (_enablePopulationCorrection && !_isPerformer && !IsCurrentlyUsingFallbackDelay())
                 ? _estimatedPopulationCorrectionMs
                 : 0f;
+        }
+
+        public void SetPopulationCorrectionEnabled(bool enabled)
+        {
+            if (IsLoadingOrPlaying) return;
+            if (_enablePopulationCorrection == enabled) return;
+            TakeOwnership();
+            _enablePopulationCorrection = enabled;
+            _appliedPopulationCorrectionMs = (_enablePopulationCorrection && !_isPerformer && !IsCurrentlyUsingFallbackDelay())
+                ? _estimatedPopulationCorrectionMs
+                : 0f;
+            RequestSerialization();
+            ApplyOffset();
+            if (_uiController != null) _uiController.RefreshDelayStatusUI();
+            Debug.Log($"[SSS-PopCorr] Ev=RuntimeToggle Enabled={_enablePopulationCorrection} AppliedMs={_appliedPopulationCorrectionMs:F1} EstMs={_estimatedPopulationCorrectionMs:F1}");
+        }
+
+        public void TogglePopulationCorrection()
+        {
+            SetPopulationCorrectionEnabled(!_enablePopulationCorrection);
         }
 
         private void ScheduleRttPollIfNeeded()

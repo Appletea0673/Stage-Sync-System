@@ -174,7 +174,7 @@ namespace AppleteaSystems.StageSyncSystem
             if (uiText != null)
             {
                 RectTransform textRect = uiText.GetComponent<RectTransform>();
-                Vector2 targetOffsetMin = new Vector2(16f, 14f);
+                Vector2 targetOffsetMin = new Vector2(16f, 64f);
                 if (textRect != null && textRect.offsetMin != targetOffsetMin)
                 {
                     textRect.offsetMin = targetOffsetMin;
@@ -195,6 +195,7 @@ namespace AppleteaSystems.StageSyncSystem
 
             Image flashImage = EnsureFlashBox(rootObj.transform, "SyncFlashBox", new Vector2(-12f, -12f), ref changed);
             Image videoFlashImage = EnsureFlashBox(rootObj.transform, "VideoFlashBox", new Vector2(-56f, -12f), ref changed);
+            EnsurePopCorrToggleButton(rootObj.transform, ref changed, out Button popToggleBtn, out Text popToggleTxt, out Image popToggleImg);
 
             SSSDelayDebugMonitor monitor = rootObj.GetComponent<SSSDelayDebugMonitor>();
             if (monitor == null) { monitor = rootObj.AddUdonSharpComponent<SSSDelayDebugMonitor>(); changed = true; }
@@ -204,6 +205,10 @@ namespace AppleteaSystems.StageSyncSystem
                 backing.SyncMethod = Networking.SyncType.None;
                 changed = true;
             }
+            if (popToggleBtn != null && backing != null)
+            {
+                UiEventWiringUtility.ConfigureButtonForUdon(popToggleBtn, backing, "OnTogglePopulationCorrectionClicked");
+            }
 
             SerializedObject so = new SerializedObject(monitor);
             so.Update();
@@ -212,6 +217,9 @@ namespace AppleteaSystems.StageSyncSystem
             if (uiText != null) propChanged |= SetObjectRefIfChanged(so, "_debugText", uiText);
             if (flashImage != null) propChanged |= SetObjectRefIfChanged(so, "_syncFlashImage", flashImage);
             if (videoFlashImage != null) propChanged |= SetObjectRefIfChanged(so, "_videoFlashImage", videoFlashImage);
+            if (popToggleBtn != null) propChanged |= SetObjectRefIfChanged(so, "_popCorrToggleButton", popToggleBtn);
+            if (popToggleTxt != null) propChanged |= SetObjectRefIfChanged(so, "_popCorrToggleButtonText", popToggleTxt);
+            if (popToggleImg != null) propChanged |= SetObjectRefIfChanged(so, "_popCorrToggleButtonImage", popToggleImg);
             if (propChanged || forceApply)
             {
                 so.ApplyModifiedPropertiesWithoutUndo();
@@ -225,6 +233,62 @@ namespace AppleteaSystems.StageSyncSystem
                 EditorUtility.SetDirty(rootObj);
             }
             return changed;
+        }
+
+        private static void EnsurePopCorrToggleButton(Transform parent, ref bool changed, out Button btn, out Text label, out Image bg)
+        {
+            const string btnName = "PopCorrToggleButton";
+            Transform trans = parent.Find(btnName);
+            GameObject obj = trans != null ? trans.gameObject : new GameObject(btnName, typeof(RectTransform), typeof(Image), typeof(Button));
+            if (trans == null)
+            {
+                obj.transform.SetParent(parent, false);
+                changed = true;
+            }
+
+            RectTransform rt = obj.GetComponent<RectTransform>();
+            if (rt.anchorMin != Vector2.zero || rt.anchorMax != Vector2.zero || rt.pivot != Vector2.zero ||
+                rt.anchoredPosition != new Vector2(16f, 12f) || rt.sizeDelta != new Vector2(340f, 40f))
+            {
+                rt.anchorMin = Vector2.zero;
+                rt.anchorMax = Vector2.zero;
+                rt.pivot = Vector2.zero;
+                rt.anchoredPosition = new Vector2(16f, 12f);
+                rt.sizeDelta = new Vector2(340f, 40f);
+                changed = true;
+            }
+
+            bg = obj.GetComponent<Image>();
+            if (bg == null) { bg = obj.AddComponent<Image>(); changed = true; }
+            btn = obj.GetComponent<Button>();
+            if (btn == null) { btn = obj.AddComponent<Button>(); changed = true; }
+
+            Transform labelTrans = obj.transform.Find("Text");
+            GameObject labelObj = labelTrans != null ? labelTrans.gameObject : new GameObject("Text", typeof(RectTransform), typeof(Text));
+            if (labelTrans == null)
+            {
+                labelObj.transform.SetParent(obj.transform, false);
+                changed = true;
+            }
+
+            RectTransform lrt = labelObj.GetComponent<RectTransform>();
+            if (lrt.anchorMin != Vector2.zero || lrt.anchorMax != Vector2.one || lrt.offsetMin != Vector2.zero || lrt.offsetMax != Vector2.zero)
+            {
+                lrt.anchorMin = Vector2.zero;
+                lrt.anchorMax = Vector2.one;
+                lrt.offsetMin = Vector2.zero;
+                lrt.offsetMax = Vector2.zero;
+                changed = true;
+            }
+
+            label = labelObj.GetComponent<Text>();
+            if (label == null) { label = labelObj.AddComponent<Text>(); changed = true; }
+            Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf") ?? Resources.GetBuiltinResource<Font>("Arial.ttf");
+            if (font != null && label.font == null) label.font = font;
+            if (label.fontSize != 18) { label.fontSize = 18; changed = true; }
+            if (label.alignment != TextAnchor.MiddleCenter) { label.alignment = TextAnchor.MiddleCenter; changed = true; }
+            if (label.color != Color.white) { label.color = Color.white; changed = true; }
+            if (string.IsNullOrEmpty(label.text)) { label.text = "人数補正: OFF (クリックでON)"; changed = true; }
         }
 
         private static Image EnsureFlashBox(Transform parent, string name, Vector2 anchoredPos, ref bool changed)
