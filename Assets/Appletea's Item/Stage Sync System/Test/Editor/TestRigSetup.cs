@@ -2,6 +2,7 @@ using UdonSharpEditor;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using VRC.SDK3.Components;
 using VRC.SDKBase;
@@ -10,8 +11,9 @@ namespace AppleteaSystems.StageSyncSystem
 {
     /// <summary>
     /// Phase 1 テストリグ（Delay HUD / RTT Shadow Monitor / Mechanical Sync Trigger / Runtime Verification Suite）の
-    /// 統合セットアップ／一括除去メニュー。
+    /// 統合セットアップ／一括除去メニュー、および配置済みテストシーンの自動同期。
     /// </summary>
+    [InitializeOnLoad]
     public static class TestRigSetup
     {
         private const string DelayMonitorObjectName = "[Debug] SSS Delay Monitor";
@@ -22,19 +24,53 @@ namespace AppleteaSystems.StageSyncSystem
         private const string SuiteObjectName = "SSS Runtime Verification Suite";
         private const string SuitePrefabPath = "Assets/Appletea's Item/Stage Sync System/Test/Runtime/SSSRuntimeVerificationSuite.prefab";
 
+        static TestRigSetup()
+        {
+            EditorSceneManager.sceneOpened -= OnSceneOpened;
+            EditorSceneManager.sceneOpened += OnSceneOpened;
+            EditorApplication.delayCall += AutoSyncActiveSceneIfPresent;
+        }
+
+        private static void OnSceneOpened(Scene scene, OpenSceneMode mode)
+        {
+            EditorApplication.delayCall += AutoSyncActiveSceneIfPresent;
+        }
+
+        private static void AutoSyncActiveSceneIfPresent()
+        {
+            if (BuildPipeline.isBuildingPlayer || StageSyncBuildProcess.IsBuildTime ||
+                EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling || EditorApplication.isUpdating)
+            {
+                return;
+            }
+
+            Scene activeScene = EditorSceneManager.GetActiveScene();
+            if (!activeScene.IsValid() || !activeScene.isLoaded) return;
+
+            bool hasAnyMonitor =
+                Object.FindObjectOfType<SSSDelayDebugMonitor>(true) != null ||
+                Object.FindObjectOfType<SSSRttShadowMonitor>(true) != null ||
+                Object.FindObjectOfType<SSSMechanicalSyncTrigger>(true) != null ||
+                Object.FindObjectOfType<SSSRuntimeVerificationSuite>(true) != null;
+            if (!hasAnyMonitor) return;
+
+            SSSCore core = Object.FindObjectOfType<SSSCore>(true);
+            if (core == null) return;
+
+            if (!AreAllProgramAssetsReady()) return;
+
+            if (SyncAllMonitors(core, forceApply: false))
+            {
+                EditorSceneManager.MarkSceneDirty(activeScene);
+                Debug.Log($"[TestRigSetup] シーン '{activeScene.name}' のデバッグシステムを最新構成へ自動更新しました（シーンを保存してください）。");
+            }
+        }
+
         [MenuItem("Tools/Stage Sync System/Test/Setup Phase 1 Test Rig (All)")]
         public static void SetupAllMenu()
         {
             if (BuildPipeline.isBuildingPlayer || EditorApplication.isPlayingOrWillChangePlaymode) return;
-
-            if (!ProgramAssetUtility.IsProgramAssetReady(typeof(SSSDelayDebugMonitor), "SSSDelayDebugMonitor") ||
-                !ProgramAssetUtility.IsProgramAssetReady(typeof(SSSRttShadowMonitor), "SSSRttShadowMonitor") ||
-                !ProgramAssetUtility.IsProgramAssetReady(typeof(SSSMechanicalSyncTrigger), "SSSMechanicalSyncTrigger") ||
-                !ProgramAssetUtility.IsProgramAssetReady(typeof(DirectionObject), "DirectionObject") ||
-                !ProgramAssetUtility.IsProgramAssetReady(typeof(SSSRuntimeVerificationSuite), "SSSRuntimeVerificationSuite"))
-            {
-                return;
-            }
+            if (!AreAllProgramAssetsReady()) return;
 
             SSSCore core = Object.FindObjectOfType<SSSCore>(true);
             if (core == null)
@@ -43,11 +79,7 @@ namespace AppleteaSystems.StageSyncSystem
                 return;
             }
 
-            SetupDelayMonitor(core);
-            SetupRttShadowMonitor(core);
-            SetupMechanicalTrigger(core);
-            SetupRuntimeSuite(core);
-
+            SyncAllMonitors(core, forceApply: true);
             EditorSceneManager.MarkSceneDirty(EditorSceneManager.GetActiveScene());
             Debug.Log("[TestRigSetup] Phase 1 テストリグ一式（Delay HUD / RTT Shadow / Mechanical Trigger / Runtime Suite）をセットアップしました。");
         }
@@ -73,6 +105,25 @@ namespace AppleteaSystems.StageSyncSystem
             }
         }
 
+        private static bool AreAllProgramAssetsReady()
+        {
+            return ProgramAssetUtility.IsProgramAssetReady(typeof(SSSDelayDebugMonitor), "SSSDelayDebugMonitor") &&
+                   ProgramAssetUtility.IsProgramAssetReady(typeof(SSSRttShadowMonitor), "SSSRttShadowMonitor") &&
+                   ProgramAssetUtility.IsProgramAssetReady(typeof(SSSMechanicalSyncTrigger), "SSSMechanicalSyncTrigger") &&
+                   ProgramAssetUtility.IsProgramAssetReady(typeof(DirectionObject), "DirectionObject") &&
+                   ProgramAssetUtility.IsProgramAssetReady(typeof(SSSRuntimeVerificationSuite), "SSSRuntimeVerificationSuite");
+        }
+
+        private static bool SyncAllMonitors(SSSCore core, bool forceApply)
+        {
+            bool changed = false;
+            changed |= SetupDelayMonitor(core, forceApply);
+            changed |= SetupRttShadowMonitor(core, forceApply);
+            changed |= SetupMechanicalTrigger(core, forceApply);
+            changed |= SetupRuntimeSuite(core, forceApply);
+            return changed;
+        }
+
         private static GameObject FindSceneObject<T>(string fallbackName) where T : Component
         {
             T comp = Object.FindObjectOfType<T>(true);
@@ -86,8 +137,9 @@ namespace AppleteaSystems.StageSyncSystem
             return 1;
         }
 
-        private static void SetupDelayMonitor(SSSCore core)
+        private static bool SetupDelayMonitor(SSSCore core, bool forceApply)
         {
+            bool changed = false;
             SSSDelayDebugMonitor existing = Object.FindObjectOfType<SSSDelayDebugMonitor>(true);
             GameObject rootObj = existing != null ? existing.gameObject : null;
             Text uiText = null;
@@ -102,6 +154,7 @@ namespace AppleteaSystems.StageSyncSystem
                     "<b>[SSS Delay HUD]</b>\nWaiting for runtime initialization...",
                     out uiText
                 );
+                changed = true;
             }
             else
             {
@@ -109,101 +162,170 @@ namespace AppleteaSystems.StageSyncSystem
             }
 
             RectTransform rootRect = rootObj.GetComponent<RectTransform>();
-            if (rootRect != null) rootRect.sizeDelta = new Vector2(960f, 440f);
-            if (rootObj.GetComponent<GraphicRaycaster>() == null) rootObj.AddComponent<GraphicRaycaster>();
-            if (rootObj.GetComponent<VRCUiShape>() == null) rootObj.AddComponent<VRCUiShape>();
+            Vector2 targetSize = new Vector2(960f, 440f);
+            if (rootRect != null && rootRect.sizeDelta != targetSize)
+            {
+                rootRect.sizeDelta = targetSize;
+                changed = true;
+            }
+            if (rootObj.GetComponent<GraphicRaycaster>() == null) { rootObj.AddComponent<GraphicRaycaster>(); changed = true; }
+            if (rootObj.GetComponent<VRCUiShape>() == null) { rootObj.AddComponent<VRCUiShape>(); changed = true; }
 
             if (uiText != null)
             {
                 RectTransform textRect = uiText.GetComponent<RectTransform>();
-                if (textRect != null) textRect.offsetMin = new Vector2(16f, 14f);
+                Vector2 targetOffsetMin = new Vector2(16f, 14f);
+                if (textRect != null && textRect.offsetMin != targetOffsetMin)
+                {
+                    textRect.offsetMin = targetOffsetMin;
+                    changed = true;
+                }
             }
 
-            // 旧 No.18 ボタンが残っていれば除去
             string[] legacyButtons = { "AutoRotateButton", "NextCaseButton", "ResetCaseButton" };
             foreach (string btnName in legacyButtons)
             {
                 Transform legacyBtn = rootObj.transform.Find(btnName);
-                if (legacyBtn != null) Undo.DestroyObjectImmediate(legacyBtn.gameObject);
+                if (legacyBtn != null)
+                {
+                    Undo.DestroyObjectImmediate(legacyBtn.gameObject);
+                    changed = true;
+                }
             }
 
-            Image flashImage = EnsureFlashBox(rootObj.transform, "SyncFlashBox", new Vector2(-12f, -12f));
-            Image videoFlashImage = EnsureFlashBox(rootObj.transform, "VideoFlashBox", new Vector2(-56f, -12f));
+            Image flashImage = EnsureFlashBox(rootObj.transform, "SyncFlashBox", new Vector2(-12f, -12f), ref changed);
+            Image videoFlashImage = EnsureFlashBox(rootObj.transform, "VideoFlashBox", new Vector2(-56f, -12f), ref changed);
 
             SSSDelayDebugMonitor monitor = rootObj.GetComponent<SSSDelayDebugMonitor>();
-            if (monitor == null) monitor = rootObj.AddUdonSharpComponent<SSSDelayDebugMonitor>();
+            if (monitor == null) { monitor = rootObj.AddUdonSharpComponent<SSSDelayDebugMonitor>(); changed = true; }
             var backing = UdonSharpEditorUtility.GetBackingUdonBehaviour(monitor);
-            if (backing != null) backing.SyncMethod = Networking.SyncType.None;
+            if (backing != null && backing.SyncMethod != Networking.SyncType.None)
+            {
+                backing.SyncMethod = Networking.SyncType.None;
+                changed = true;
+            }
 
             SerializedObject so = new SerializedObject(monitor);
             so.Update();
-            so.FindProperty("_sssCore").objectReferenceValue = core;
-            if (uiText != null) so.FindProperty("_debugText").objectReferenceValue = uiText;
-            if (flashImage != null) so.FindProperty("_syncFlashImage").objectReferenceValue = flashImage;
-            if (videoFlashImage != null) so.FindProperty("_videoFlashImage").objectReferenceValue = videoFlashImage;
-            so.ApplyModifiedPropertiesWithoutUndo();
-            UdonSharpEditorUtility.CopyProxyToUdon(monitor);
-            EditorUtility.SetDirty(rootObj);
+            bool propChanged = false;
+            propChanged |= SetObjectRefIfChanged(so, "_sssCore", core);
+            if (uiText != null) propChanged |= SetObjectRefIfChanged(so, "_debugText", uiText);
+            if (flashImage != null) propChanged |= SetObjectRefIfChanged(so, "_syncFlashImage", flashImage);
+            if (videoFlashImage != null) propChanged |= SetObjectRefIfChanged(so, "_videoFlashImage", videoFlashImage);
+            if (propChanged || forceApply)
+            {
+                so.ApplyModifiedPropertiesWithoutUndo();
+                UdonSharpEditorUtility.CopyProxyToUdon(monitor);
+                EditorUtility.SetDirty(rootObj);
+                changed |= propChanged;
+            }
+            else if (changed)
+            {
+                UdonSharpEditorUtility.CopyProxyToUdon(monitor);
+                EditorUtility.SetDirty(rootObj);
+            }
+            return changed;
         }
 
-        private static Image EnsureFlashBox(Transform parent, string name, Vector2 anchoredPos)
+        private static Image EnsureFlashBox(Transform parent, string name, Vector2 anchoredPos, ref bool changed)
         {
             Transform trans = parent.Find(name);
             GameObject obj = trans != null ? trans.gameObject : new GameObject(name, typeof(RectTransform), typeof(Image));
-            if (trans == null) obj.transform.SetParent(parent, false);
+            if (trans == null)
+            {
+                obj.transform.SetParent(parent, false);
+                changed = true;
+            }
             RectTransform rt = obj.GetComponent<RectTransform>();
-            rt.anchorMin = new Vector2(1f, 1f);
-            rt.anchorMax = new Vector2(1f, 1f);
-            rt.pivot = new Vector2(1f, 1f);
-            rt.anchoredPosition = anchoredPos;
-            rt.sizeDelta = new Vector2(36f, 36f);
+            if (rt.anchorMin != Vector2.one || rt.anchorMax != Vector2.one || rt.pivot != Vector2.one ||
+                rt.anchoredPosition != anchoredPos || rt.sizeDelta != new Vector2(36f, 36f))
+            {
+                rt.anchorMin = Vector2.one;
+                rt.anchorMax = Vector2.one;
+                rt.pivot = Vector2.one;
+                rt.anchoredPosition = anchoredPos;
+                rt.sizeDelta = new Vector2(36f, 36f);
+                changed = true;
+            }
             Image img = obj.GetComponent<Image>();
-            if (img != null) img.color = new Color(0.22f, 0.24f, 0.28f, 0.85f);
+            Color idleColor = new Color(0.22f, 0.24f, 0.28f, 0.85f);
+            if (img != null && img.color != idleColor)
+            {
+                img.color = idleColor;
+                changed = true;
+            }
             return img;
         }
 
-        private static void SetupRttShadowMonitor(SSSCore core)
+        private static bool SetupRttShadowMonitor(SSSCore core, bool forceApply)
         {
+            bool changed = false;
             SSSRttShadowMonitor existing = Object.FindObjectOfType<SSSRttShadowMonitor>(true);
             GameObject rootObj = existing != null ? existing.gameObject : GameObject.Find(RttShadowObjectName);
             if (rootObj == null)
             {
                 rootObj = new GameObject(RttShadowObjectName);
                 Undo.RegisterCreatedObjectUndo(rootObj, "Create SSS RTT Shadow Monitor");
+                changed = true;
             }
 
             SSSRttShadowMonitor monitor = rootObj.GetComponent<SSSRttShadowMonitor>();
-            if (monitor == null) monitor = rootObj.AddUdonSharpComponent<SSSRttShadowMonitor>();
+            if (monitor == null) { monitor = rootObj.AddUdonSharpComponent<SSSRttShadowMonitor>(); changed = true; }
             var backing = UdonSharpEditorUtility.GetBackingUdonBehaviour(monitor);
-            if (backing != null) backing.SyncMethod = Networking.SyncType.None;
+            if (backing != null && backing.SyncMethod != Networking.SyncType.None)
+            {
+                backing.SyncMethod = Networking.SyncType.None;
+                changed = true;
+            }
 
             SerializedObject so = new SerializedObject(monitor);
             so.Update();
-            so.FindProperty("_sssCore").objectReferenceValue = core;
-            so.ApplyModifiedPropertiesWithoutUndo();
-            UdonSharpEditorUtility.CopyProxyToUdon(monitor);
-            EditorUtility.SetDirty(rootObj);
+            bool propChanged = SetObjectRefIfChanged(so, "_sssCore", core);
+            if (propChanged || forceApply)
+            {
+                so.ApplyModifiedPropertiesWithoutUndo();
+                UdonSharpEditorUtility.CopyProxyToUdon(monitor);
+                EditorUtility.SetDirty(rootObj);
+                changed |= propChanged;
+            }
+            else if (changed)
+            {
+                UdonSharpEditorUtility.CopyProxyToUdon(monitor);
+                EditorUtility.SetDirty(rootObj);
+            }
+            return changed;
         }
 
-        private static void SetupMechanicalTrigger(SSSCore core)
+        private static bool SetupMechanicalTrigger(SSSCore core, bool forceApply)
         {
+            bool changed = false;
             GameObject dirObjGO = GameObject.Find(CalibrationDirectionName);
             if (dirObjGO == null)
             {
                 dirObjGO = new GameObject(CalibrationDirectionName);
                 Undo.RegisterCreatedObjectUndo(dirObjGO, "Create Sync Calibration Direction");
+                changed = true;
             }
             DirectionObject dirObj = dirObjGO.GetComponent<DirectionObject>();
-            if (dirObj == null) dirObj = dirObjGO.AddUdonSharpComponent<DirectionObject>();
+            if (dirObj == null) { dirObj = dirObjGO.AddUdonSharpComponent<DirectionObject>(); changed = true; }
             var dirBacking = UdonSharpEditorUtility.GetBackingUdonBehaviour(dirObj);
-            if (dirBacking != null) dirBacking.SyncMethod = Networking.SyncType.None;
+            if (dirBacking != null && dirBacking.SyncMethod != Networking.SyncType.None)
+            {
+                dirBacking.SyncMethod = Networking.SyncType.None;
+                changed = true;
+            }
 
             SerializedObject dirSO = new SerializedObject(dirObj);
             dirSO.Update();
-            dirSO.FindProperty("DirectionName").stringValue = "[Test] Sync Calibration (All-Intra 60fps)";
-            dirSO.FindProperty("PlayForPerformer").boolValue = false;
-            dirSO.ApplyModifiedPropertiesWithoutUndo();
-            UdonSharpEditorUtility.CopyProxyToUdon(dirObj);
+            bool dirPropChanged = false;
+            dirPropChanged |= SetStringIfChanged(dirSO, "DirectionName", "[Test] Sync Calibration (All-Intra 60fps)");
+            dirPropChanged |= SetBoolIfChanged(dirSO, "PlayForPerformer", false);
+            if (dirPropChanged || forceApply)
+            {
+                dirSO.ApplyModifiedPropertiesWithoutUndo();
+                UdonSharpEditorUtility.CopyProxyToUdon(dirObj);
+                changed |= dirPropChanged;
+            }
 
             SSSMechanicalSyncTrigger existing = Object.FindObjectOfType<SSSMechanicalSyncTrigger>(true);
             GameObject trigGO = existing != null ? existing.gameObject : GameObject.Find(TriggerObjectName);
@@ -211,22 +333,34 @@ namespace AppleteaSystems.StageSyncSystem
             {
                 trigGO = new GameObject(TriggerObjectName);
                 Undo.RegisterCreatedObjectUndo(trigGO, "Create SSS Mechanical Sync Trigger");
+                changed = true;
             }
             SSSMechanicalSyncTrigger trigger = trigGO.GetComponent<SSSMechanicalSyncTrigger>();
-            if (trigger == null) trigger = trigGO.AddUdonSharpComponent<SSSMechanicalSyncTrigger>();
+            if (trigger == null) { trigger = trigGO.AddUdonSharpComponent<SSSMechanicalSyncTrigger>(); changed = true; }
             var trigBacking = UdonSharpEditorUtility.GetBackingUdonBehaviour(trigger);
-            if (trigBacking != null) trigBacking.SyncMethod = Networking.SyncType.None;
+            if (trigBacking != null && trigBacking.SyncMethod != Networking.SyncType.None)
+            {
+                trigBacking.SyncMethod = Networking.SyncType.None;
+                changed = true;
+            }
 
             SerializedObject trigSO = new SerializedObject(trigger);
             trigSO.Update();
-            trigSO.FindProperty("_sssCore").objectReferenceValue = core;
-            trigSO.FindProperty("_targetDirection").objectReferenceValue = dirObj;
-            trigSO.ApplyModifiedPropertiesWithoutUndo();
-            UdonSharpEditorUtility.CopyProxyToUdon(trigger);
+            bool trigPropChanged = false;
+            trigPropChanged |= SetObjectRefIfChanged(trigSO, "_sssCore", core);
+            trigPropChanged |= SetObjectRefIfChanged(trigSO, "_targetDirection", dirObj);
+            if (trigPropChanged || forceApply)
+            {
+                trigSO.ApplyModifiedPropertiesWithoutUndo();
+                UdonSharpEditorUtility.CopyProxyToUdon(trigger);
+                changed |= trigPropChanged;
+            }
+            return changed;
         }
 
-        private static void SetupRuntimeSuite(SSSCore core)
+        private static bool SetupRuntimeSuite(SSSCore core, bool forceApply)
         {
+            bool changed = false;
             SSSRuntimeVerificationSuite existing = Object.FindObjectOfType<SSSRuntimeVerificationSuite>(true);
             GameObject root = existing != null ? existing.gameObject : null;
             Text uiText = null;
@@ -242,6 +376,7 @@ namespace AppleteaSystems.StageSyncSystem
                     "[SSS-RT] Waiting for Start()...",
                     out uiText
                 );
+                changed = true;
             }
             else
             {
@@ -249,18 +384,51 @@ namespace AppleteaSystems.StageSyncSystem
             }
 
             SSSRuntimeVerificationSuite suite = root.GetComponent<SSSRuntimeVerificationSuite>();
-            if (suite == null) suite = root.AddUdonSharpComponent<SSSRuntimeVerificationSuite>();
+            if (suite == null) { suite = root.AddUdonSharpComponent<SSSRuntimeVerificationSuite>(); changed = true; }
             var backing = UdonSharpEditorUtility.GetBackingUdonBehaviour(suite);
-            if (backing != null) backing.SyncMethod = Networking.SyncType.None;
+            if (backing != null && backing.SyncMethod != Networking.SyncType.None)
+            {
+                backing.SyncMethod = Networking.SyncType.None;
+                changed = true;
+            }
 
             SerializedObject so = new SerializedObject(suite);
             so.Update();
-            SerializedProperty coreProp = so.FindProperty("_sssCore");
-            if (coreProp != null) coreProp.objectReferenceValue = core;
-            SerializedProperty textProp = so.FindProperty("_overlayText");
-            if (uiText != null && textProp != null) textProp.objectReferenceValue = uiText;
-            so.ApplyModifiedPropertiesWithoutUndo();
-            UdonSharpEditorUtility.CopyProxyToUdon(suite);
+            bool propChanged = false;
+            propChanged |= SetObjectRefIfChanged(so, "_sssCore", core);
+            if (uiText != null) propChanged |= SetObjectRefIfChanged(so, "_overlayText", uiText);
+            if (propChanged || forceApply)
+            {
+                so.ApplyModifiedPropertiesWithoutUndo();
+                UdonSharpEditorUtility.CopyProxyToUdon(suite);
+                EditorUtility.SetDirty(root);
+                changed |= propChanged;
+            }
+            return changed;
+        }
+
+        private static bool SetObjectRefIfChanged(SerializedObject so, string propName, Object value)
+        {
+            SerializedProperty prop = so.FindProperty(propName);
+            if (prop == null || prop.objectReferenceValue == value) return false;
+            prop.objectReferenceValue = value;
+            return true;
+        }
+
+        private static bool SetStringIfChanged(SerializedObject so, string propName, string value)
+        {
+            SerializedProperty prop = so.FindProperty(propName);
+            if (prop == null || prop.stringValue == value) return false;
+            prop.stringValue = value;
+            return true;
+        }
+
+        private static bool SetBoolIfChanged(SerializedObject so, string propName, bool value)
+        {
+            SerializedProperty prop = so.FindProperty(propName);
+            if (prop == null || prop.boolValue == value) return false;
+            prop.boolValue = value;
+            return true;
         }
     }
 }

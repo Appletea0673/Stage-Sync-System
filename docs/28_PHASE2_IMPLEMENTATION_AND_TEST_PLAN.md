@@ -17,6 +17,9 @@
 2. **Step 2B（旧方式完全削除 ＝ M1 完了）**:
    - Step 2A の全完了条件通過後、旧ビーコン／三角測量／MethodA のコード・UI・テストを完全削除し（1 リリース残さない）、安全網を「固定フォールバック強制フラグ（`+200ms / 0ms`）」へ一本化する。
 
+> **再テスト実施方針（No.29 反映）**:
+> [29_PHASE2_PRELIMINARY_TEST_ANALYSIS_REPORT.md](29_PHASE2_PRELIMINARY_TEST_ANALYSIS_REPORT.md) で実施した `Test 2-1`〜`Test 2-3` は **Phase 1 ビルド（Step 2A 未実装）** での先行実施であったため、既存プレイヤー側の `T26-10`（`ZeroPlaybackPing: PASS` / `PostStageRecalc: PASS`）は回収済みである一方、**Phase 2 Step 2A の実装・ビルド後に `Test 2-1`〜`Test 2-5` の全項目を本実施（再実施）する**。
+
 ---
 
 ## 2. Phase 2 実装仕様サマリー（No.27 実測確定値ベース）
@@ -43,13 +46,13 @@
 
 > **ログ分割ルール**: `analyze_sss_logs.py` は 1 ログファイル単位で集計するため、**リージョン切替（`jp` → `eu`）および中規模テスト開始前に VRChat を再起動** し、セッションごとにログを分離すること。また **Test 2-2 では途中参加者本人のログも回収** すること。
 
-| 実施順 | テスト | リージョン | 人数 / 役割 | 録画 | VRChat 再起動 / ログ分割 | 主な確認項目 |
-| :---: | :--- | :---: | :--- | :---: | :--- | :--- |
-| 1 | **Test 2-1**（Low-Ping E2E） | `jp` | 3P（演者 1＋観客 2） | **あり** | **Session A 開始** | RTT 適用後の Low-Ping 誤差（P50 ±30〜40ms / Bias 0〜+20ms） |
-| 2 | **Test 2-2**（インスタンス途中参加） | `jp` | 3P（演者 1＋観客 1→**再生 5〜10 秒後に 3 人目入室**） | 任意 | Session A 継続（※**途中参加者本人のログも回収**） | `OnPlayerJoined` → `Mode=SeekJoin`、収束 5 秒以内、`ZeroPlaybackPing: PASS` |
-| 3 | **Test 2-3**（フォールバック & ガード） | `jp` | 1P〜2P | なし | Session A 継続 | 固定フォールバック強制フラグ（`+200ms/0ms`）および異常値ガード発火 |
-| 4 | **Test 2-4**（High-Ping E2E） | `eu` | 3P（演者 1＋観客 2） | **あり** | **Session B（ここで 1 回再起動）** | RTT 適用後の High-Ping 誤差、`+105.1ms` 非再現最終確認 |
-| 5 | **Test 2-5**（中規模・低 FPS ベーク） | `jp` | **6〜8P** ＋ 擬似描画負荷（45fps 再現） | **あり** | **Session C（別セッション）** | M1 リリース判定（通信量ゼロ・滞留なし・FPS 劣化なし） |
+| 実施順 | テスト | リージョン | 人数 / 役割 | 録画 | VRChat 再起動 / ログ分割 | 再実施区分 | 主な確認項目 |
+| :---: | :--- | :---: | :--- | :---: | :--- | :--- | :--- |
+| 1 | **Test 2-1**（Low-Ping E2E） | `jp` | 3P（演者 1＋観客 2） | **あり** | **Session A 開始** | **Step 2A で再実施** | RTT 適用後の Low-Ping 誤差（P50 ±30〜40ms / Bias 0〜+20ms） |
+| 2 | **Test 2-2**（インスタンス途中参加） | `jp` | 3P（演者 1＋観客 1→**再生 5〜10 秒後に 3 人目入室**） | 任意 | Session A 継続（※**途中参加者本人のログも回収**） | **Step 2A で再実施** | `OnPlayerJoined` → `Mode=SeekJoin`、収束 5 秒以内、`ZeroPlaybackPing: PASS` |
+| 3 | **Test 2-3**（フォールバック & ガード） | `jp` | 1P〜2P | なし | Session A 継続 | **Step 2A で再実施** | 固定フォールバック強制フラグ（`+200ms/0ms`）および異常値ガード発火 |
+| 4 | **Test 2-4**（High-Ping E2E） | `eu` | 3P（演者 1＋観客 2） | **あり** | **Session B（ここで 1 回再起動）** | **Step 2A で新規実施** | RTT 適用後の High-Ping 誤差、`+105.1ms` 非再現最終確認 |
+| 5 | **Test 2-5**（中規模・低 FPS ベーク） | `jp` | **6〜8P** ＋ 擬似描画負荷（45fps 再現） | **あり** | **Session C（別セッション）** | **Step 2A で新規実施** | M1 リリース判定（通信量ゼロ・滞留なし・FPS 劣化なし） |
 
 ---
 
@@ -58,7 +61,7 @@
 ### 4.1 事前準備（Unity Editor / CLI）
 1. `powershell -ExecutionPolicy Bypass -File tools\verify_unity_compile.ps1` が 14/14 `[PASS]`（終了コード `0`）であることを確認する。
 2. `Tools > Stage Sync System > Test > Run Automated Verification Tests` を実行し、全件 PASS を確認する。
-3. テストシーンで `Tools > Stage Sync System > Test > Setup Phase 1 Test Rig (All)` を実行し、シーンを保存してビルド・アップロードする。
+3. テストシーンに既にデバッグシステムが配置されている場合、`TestRigSetup` がスクリプト再コンパイル／シーンオープン時に最新構成へ自動同期する（新規シーンへの初回配置のみ `Tools > Stage Sync System > Test > Setup Phase 1 Test Rig (All)` を実行）。変更が入った場合はシーンを保存してからビルド・アップロードする。
 4. `python tools\analyze_sss_logs.py --self-test` が `[PASS]` となることを確認する。
 
 ### 4.2 Test 2-1：Low-Ping E2E 計測（`region(jp)`・3P・録画あり）
