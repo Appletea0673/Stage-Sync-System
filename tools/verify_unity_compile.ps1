@@ -194,7 +194,7 @@ try {
     $editorContent = ($editorFiles | ForEach-Object { Get-Content $_.FullName -Raw }) -join "`n"
     $hasBuildGuard = $editorContent -match "BuildPipeline\.isBuildingPlayer"
     $hasForbiddenUiGen = ($editorContent -match "CreateUIElement\(") -or ($editorContent -match "BuildPerformerCanvasHierarchy\(") -or ($editorContent -match "SaveOpenScenes\(")
-    $hasTestCoupling = ($editorContent -match "SSSDelayDebugMonitor|SSSRuntimeVerificationSuite|SSSMechanicalSyncTrigger|AutomatedVerificationTests|DelaySimulation")
+    $hasTestCoupling = ($editorContent -match "SSSDelayDebugMonitor|SSSRuntimeVerificationSuite|SSSMechanicalSyncTrigger|AutomatedVerificationTests|TestRigSetup|SSSRttShadowMonitor|SSSApiSurfaceDump")
     Record-Check -Name "Layer 2f: Editor scripts guard build-time AddUdonSharpComponent" -Condition $hasBuildGuard
     Record-Check -Name "Layer 2g: Editor scripts keep non-destructive UI policy" -Condition (-not $hasForbiddenUiGen)
     Record-Check -Name "Layer 2h: v3.0/Editor has zero references to Test/ suite" -Condition (-not $hasTestCoupling)

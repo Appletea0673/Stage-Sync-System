@@ -74,10 +74,8 @@
 1. `powershell -ExecutionPolicy Bypass -File tools\verify_unity_compile.ps1` が終了コード `0` で通ることを確認する。
 2. Unity メニュー `Tools > Stage Sync System > Test > Run Automated Verification Tests` を実行し、新規追加テスト（No.23 / No.22 / No.21）を含む全件が PASS することを確認する。
 3. Unity メニュー `Tools > Stage Sync System > Test > Dump SDK API Surface (No.21)` を実行し、`docs/api-audit/SSS_ApiSurfaceDump_sdk-3.10.5.md` に `RoundTripTime` が `[UNDOCUMENTED CANDIDATE]` として出力されることを検算する。
-4. テスト対象シーンに以下をセットアップする：
-   - `Tools > Stage Sync System > Test > Setup Delay Measurement HUD`
-   - `Tools > Stage Sync System > Test > Setup RTT Shadow Monitor`
-   - `Tools > Stage Sync System > Test > Setup Mechanical Sync Trigger`
+4. テスト対象シーンに以下をセットアップする（テスト終了後は `Remove All Test Monitors` で一括除去可能）：
+   - `Tools > Stage Sync System > Test > Setup Phase 1 Test Rig (All)`
 5. テスト動画（`sss_sync_test_60fps_allintra.mp4`）を使用し、OBS（1920×1080・60fps CFR・カメラ固定）で録画準備を行う。
 
 ### 4.2 テスト 0：入室ウォームアップ ＆ Resume ラグ計測（1P/2P・約 1 分）
