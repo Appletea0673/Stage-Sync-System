@@ -25,6 +25,7 @@
 | [26_PHASE0_1_IMPLEMENTATION_AND_TEST_PLAN.md](26_PHASE0_1_IMPLEMENTATION_AND_TEST_PLAN.md) | Phase 0 / Phase 1 実装詳細 ＆ 次回テスト手順・計画書 |
 | [27_PHASE0_1_TEST_ANALYSIS_REPORT.md](27_PHASE0_1_TEST_ANALYSIS_REPORT.md) | Phase 0 / Phase 1 テスト解析報告書（No.26 実機検証結果） |
 | [28_PHASE2_IMPLEMENTATION_AND_TEST_PLAN.md](28_PHASE2_IMPLEMENTATION_AND_TEST_PLAN.md) | Phase 2 実装仕様 ＆ 実機テスト計画書（RTT 適用切替・M1 安定リリース） |
+| [29_PHASE2_PRELIMINARY_TEST_ANALYSIS_REPORT.md](29_PHASE2_PRELIMINARY_TEST_ANALYSIS_REPORT.md) | Test 2-1〜2-3 テスト解析報告書（5P 再現性 ＋ 途中参加回収 ＋ ビルド状態判定） |
 
 ## Archived Documents (`docs/archive/`)
 
