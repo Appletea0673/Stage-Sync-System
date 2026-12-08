@@ -3,18 +3,19 @@
 Stage Sync System Phase 0 / Phase 1 構造化ログ解析ツール (No.22 / No.23 / No.25 準拠)
 
 Usage:
-    python tools/analyze_sss_logs.py <output_log.txt> [--out report.md]
+    python tools/analyze_sss_logs.py [output_log.txt] [--out report.md] [--log-dir DIR] [--self-test]
 """
 
 import argparse
 import math
+import os
 import re
-import statistics
 import sys
 from pathlib import Path
+from typing import List, Optional
 
 
-def percentile(sorted_vals, p):
+def percentile(sorted_vals: List[float], p: float) -> float:
     if not sorted_vals:
         return float("nan")
     if len(sorted_vals) == 1:
@@ -28,14 +29,25 @@ def percentile(sorted_vals, p):
     return sorted_vals[lo] * (1.0 - frac) + sorted_vals[hi] * frac
 
 
-def parse_kv_pairs(line):
+def parse_kv_pairs(line: str) -> dict:
     out = {}
     for m in re.finditer(r"([A-Za-z0-9_]+)=([^\s]+)", line):
         out[m.group(1)] = m.group(2)
     return out
 
 
-def fmt_stats(vals, unit="ms"):
+def parse_finite_float(kv: dict, key: str) -> Optional[float]:
+    raw = kv.get(key)
+    if raw is None:
+        return None
+    try:
+        val = float(raw)
+    except ValueError:
+        return None
+    return val if math.isfinite(val) else None
+
+
+def fmt_stats(vals: List[float], unit: str = "ms") -> str:
     if not vals:
         return "N=0"
     s = sorted(vals)
@@ -45,10 +57,23 @@ def fmt_stats(vals, unit="ms"):
     )
 
 
-def analyze_log(log_path: Path) -> str:
-    lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+def find_latest_vrc_log(log_dir: Optional[Path] = None) -> Optional[Path]:
+    if log_dir is None:
+        user_profile = os.environ.get("USERPROFILE")
+        base = Path(user_profile) if user_profile else Path.home()
+        log_dir = base / "AppData" / "LocalLow" / "VRChat" / "VRChat"
+    if not log_dir.exists() or not log_dir.is_dir():
+        return None
+    candidates = sorted(
+        log_dir.glob("output_log_*.txt"),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    return candidates[0] if candidates else None
 
-    rtt_changes = []
+
+def analyze_lines(lines: List[str], source_name: str) -> str:
+    rtt_changes: List[float] = []
     warmups = []
     shadow_starts = []
     shadow_ends = []
@@ -57,23 +82,32 @@ def analyze_log(log_path: Path) -> str:
     staggered_starts = []
     verify_seeks = []
     verify_summaries = []
+    in_stage = False
+    mid_stage_shadow_logs = 0
 
     for ln, line in enumerate(lines, 1):
         if "[SSS-RttShadow]" in line:
             kv = parse_kv_pairs(line)
             ev = kv.get("Ev", "")
-            if ev == "RttChange" and "DeltaMs" in kv:
-                rtt_changes.append(float(kv["DeltaMs"]))
-            elif ev == "Warmup":
-                warmups.append((ln, kv))
-            elif ev == "StageStart":
+            if ev == "StageStart":
+                in_stage = True
                 shadow_starts.append((ln, kv))
             elif ev == "StageEnd":
+                in_stage = False
                 shadow_ends.append((ln, kv))
-            elif ev == "GuardTriggered":
-                guards.append((ln, kv))
-            elif ev == "ApiProbe":
-                api_probes.append((ln, kv))
+            else:
+                if in_stage:
+                    mid_stage_shadow_logs += 1
+                if ev == "RttChange":
+                    v = parse_finite_float(kv, "DeltaMs")
+                    if v is not None:
+                        rtt_changes.append(v)
+                elif ev == "Warmup":
+                    warmups.append((ln, kv))
+                elif ev == "GuardTriggered":
+                    guards.append((ln, kv))
+                elif ev == "ApiProbe":
+                    api_probes.append((ln, kv))
         elif "[SSS-Start]" in line:
             staggered_starts.append((ln, parse_kv_pairs(line)))
         elif "[SSS-VerifySeek]" in line:
@@ -82,8 +116,8 @@ def analyze_log(log_path: Path) -> str:
             verify_summaries.append((ln, parse_kv_pairs(line)))
 
     md = []
-    md.append(f"# SSS Phase 0 / Phase 1 ログ解析レポート")
-    md.append(f"- **対象ログ**: `{log_path.name}` ({len(lines)} lines)")
+    md.append("# SSS Phase 0 / Phase 1 ログ解析レポート")
+    md.append(f"- **対象ログ**: `{source_name}` ({len(lines)} lines)")
     md.append("")
 
     md.append("## 1. Phase 0: `Stats.RoundTripTime` 実効更新間隔 & ウォームアップ")
@@ -103,11 +137,11 @@ def analyze_log(log_path: Path) -> str:
     md.append("")
 
     md.append("## 2. Phase 0 / 1: Resume ラグ & 検証シーク (`No.23`)")
-    resume_lags = [
-        float(kv["ResumeLagMs"])
-        for _, kv in shadow_ends
-        if "ResumeLagMs" in kv and float(kv["ResumeLagMs"]) >= 0.0
-    ]
+    resume_lags = []
+    for _, kv in shadow_ends:
+        v = parse_finite_float(kv, "ResumeLagMs")
+        if v is not None and v >= 0.0:
+            resume_lags.append(v)
     md.append(f"- **Resume ラグ (`Play()` -> 動画時刻進行)**: {fmt_stats(resume_lags)}")
     md.append(f"- **開始イベント (`[SSS-Start]`)**: {len(staggered_starts)} 件")
     for ln, kv in staggered_starts:
@@ -118,23 +152,20 @@ def analyze_log(log_path: Path) -> str:
         )
     md.append(f"- **検証シーク (`[SSS-VerifySeek]`)**: {len(verify_seeks)} 件")
     if verify_seeks:
-        diffs = [float(kv["DiffMs"]) for _, kv in verify_seeks if "DiffMs" in kv]
+        diffs = [v for _, kv in verify_seeks for v in [parse_finite_float(kv, "DiffMs")] if v is not None]
         did_seeks = sum(1 for _, kv in verify_seeks if kv.get("DidSeek") == "True")
         md.append(f"  - 発火回数: `{did_seeks} / {len(verify_seeks)}`")
         md.append(f"  - ズレ量 (`VideoT - TargetT`): {fmt_stats(diffs)}")
     md.append("")
 
     md.append("## 3. Phase 1: `No.22` RTT 影モード vs 現行三角測量 ペア比較")
-    deltas = [
-        float(kv["DeltaLegacyMinusRttHalfMs"])
-        for _, kv in shadow_ends
-        if "DeltaLegacyMinusRttHalfMs" in kv
-    ]
+    deltas = [v for _, kv in shadow_ends for v in [parse_finite_float(kv, "DeltaLegacyMinusRttHalfMs")] if v is not None]
     converges = [
-        float(kv["ConvergeSec"])
-        for _, kv in shadow_ends
-        if "ConvergeSec" in kv and float(kv["ConvergeSec"]) >= 0.0
+        v for _, kv in shadow_ends
+        for v in [parse_finite_float(kv, "ConvergeSec")]
+        if v is not None and v >= 0.0
     ]
+    md.append(f"- **上演中 `[SSS-RttShadow]` ログ数 (0 件必須)**: {mid_stage_shadow_logs} 件")
     md.append(f"- **`Delta(Legacy - RTT/2)` (`StageEnd`)**: {fmt_stats(deltas)}")
     md.append(f"- **影モード収束時間 (`ConvergeSec`)**: {fmt_stats(converges, unit='s')}")
     md.append(f"- **異常値ガード発動 (`Ev=GuardTriggered`)**: {len(guards)} 件")
@@ -156,19 +187,20 @@ def analyze_log(log_path: Path) -> str:
     if not api_probes:
         md.append("- `Ev=ApiProbe` なし")
     else:
-        settled_secs = [float(kv["SettledSec"]) for _, kv in api_probes if "SettledSec" in kv and float(kv["SettledSec"]) >= 0.0]
+        settled_secs = [v for _, kv in api_probes for v in [parse_finite_float(kv, "SettledSec")] if v is not None and v >= 0.0]
         clogged_cnt = sum(1 for _, kv in api_probes if kv.get("Clogged") == "True")
-        g_delays = [float(kv["GroupDelayMs"]) for _, kv in api_probes if "GroupDelayMs" in kv and float(kv["GroupDelayMs"]) >= 0.0]
-        f_delays = [float(kv["FinalDelayMs"]) for _, kv in api_probes if "FinalDelayMs" in kv and float(kv["FinalDelayMs"]) >= 0.0]
-        gf_diffs = [
-            float(kv["GroupDelayMs"]) - float(kv["FinalDelayMs"])
-            for _, kv in api_probes
-            if "GroupDelayMs" in kv and "FinalDelayMs" in kv and float(kv["GroupDelayMs"]) >= 0.0 and float(kv["FinalDelayMs"]) >= 0.0
-        ]
-        recvs = [float(kv["RecvIntMs"]) for _, kv in api_probes if "RecvIntMs" in kv and float(kv["RecvIntMs"]) >= 0.0]
-        upds = [float(kv["UpdIntMs"]) for _, kv in api_probes if "UpdIntMs" in kv and float(kv["UpdIntMs"]) >= 0.0]
-        hitches = [float(kv["HitchesPerTick"]) for _, kv in api_probes if "HitchesPerTick" in kv]
-        tpcts = [float(kv["ThroughputPct"]) for _, kv in api_probes if "ThroughputPct" in kv]
+        g_delays = [v for _, kv in api_probes for v in [parse_finite_float(kv, "GroupDelayMs")] if v is not None and v >= 0.0]
+        f_delays = [v for _, kv in api_probes for v in [parse_finite_float(kv, "FinalDelayMs")] if v is not None and v >= 0.0]
+        gf_diffs = []
+        for _, kv in api_probes:
+            gd = parse_finite_float(kv, "GroupDelayMs")
+            fd = parse_finite_float(kv, "FinalDelayMs")
+            if gd is not None and fd is not None and gd >= 0.0 and fd >= 0.0:
+                gf_diffs.append(gd - fd)
+        recvs = [v for _, kv in api_probes for v in [parse_finite_float(kv, "RecvIntMs")] if v is not None and v >= 0.0]
+        upds = [v for _, kv in api_probes for v in [parse_finite_float(kv, "UpdIntMs")] if v is not None and v >= 0.0]
+        hitches = [v for _, kv in api_probes for v in [parse_finite_float(kv, "HitchesPerTick")] if v is not None]
+        tpcts = [v for _, kv in api_probes for v in [parse_finite_float(kv, "ThroughputPct")] if v is not None]
 
         md.append(f"- **サンプル数**: {len(api_probes)} 件 (`Clogged=True`: {clogged_cnt} 件)")
         if settled_secs:
@@ -184,13 +216,67 @@ def analyze_log(log_path: Path) -> str:
     return "\n".join(md)
 
 
+def analyze_log(log_path: Path) -> str:
+    lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    return analyze_lines(lines, log_path.name)
+
+
+def run_self_test() -> int:
+    synthetic_lines = [
+        "[SSS-RttShadow] Ev=Warmup ElapsedSec=0.50 RawRtt=24 RttVar=1.20 ShadowMedRttMs=24.0 ShadowRttHalfMs=12.0 LegacyDelayMs=30.0 DeltaLegacyMinusRttHalfMs=18.0 ValidSamples=1",
+        "[SSS-RttShadow] Ev=RttChange ElapsedSec=2.50 PrevRtt=24 NewRtt=26 DeltaMs=2000 RttVar=1.10",
+        "[SSS-RttShadow] Ev=ApiProbe TargetPid=2 Settled=True SettledSec=1.20 Clogged=False CloggedFrames=0 HitchesPerTick=0.000 ThroughputPct=100.0 SimDelayMs=18.0 FinalDelayMs=25.0 GroupDelayMs=35.0 RecvIntMs=50.0 UpdIntMs=50.0 RawRtt=26 RttVar=1.10",
+        "[SSS-RttShadow] Ev=StageStart Role=Aud ShadowMedRttMs=25.0 ShadowRttHalfMs=12.5 ShadowOffsetMs=0.0 ShadowFallback=False LegacyDelayMs=30.0 LegacyOffsetMs=0.0 DeltaLegacyMinusRttHalfMs=17.5 ResumeLagMs=-1.0",
+        "[SSS-Start] Session=1 Role=Aud Mode=StaggeredWait oRepMs=200 oLocalMs=10 WaitMs=190",
+        "[SSS-VerifySeek] Session=1 Role=Aud DiffMs=-12.5 DidSeek=False VideoT=1738 TargetT=1750 FrameMs=16.7",
+        "[SSS-RttShadow] Ev=StageEnd Role=Aud ShadowMedRttMs=25.0 ShadowRttHalfMs=12.5 ShadowOffsetMs=0.0 ShadowFallback=False LegacyDelayMs=30.0 LegacyOffsetMs=0.0 DeltaLegacyMinusRttHalfMs=17.5 ResumeLagMs=33.3 ConvergeSec=2.10",
+        "[SSS-Delay] T=12345 Me=1 Role=Aud Ev=VerifySummary ZeroPingPass=True PostRecalcPass=True Players=3 Performers=1 LoadSec=2.10 LoadingAvg=16.7 LoadingMax=22.0 PlayStartMax=18.5 SteadyFps=60.0 SteadyMax=17.2",
+    ]
+    report = analyze_lines(synthetic_lines, "synthetic_self_test.txt")
+    checks = [
+        ("RTT change parsed", "N=1, Min=2000.0ms" in report),
+        ("Warmup count == 1", "入室ウォームアップログ数 (`Ev=Warmup`)**: 1" in report),
+        ("ResumeLag parsed", "N=1, Min=33.3ms" in report),
+        ("StaggeredStart parsed", "Mode=`StaggeredWait`" in report),
+        ("VerifySeek parsed", "発火回数: `0 / 1`" in report),
+        ("Zero mid-stage shadow logs", "上演中 `[SSS-RttShadow]` ログ数 (0 件必須)**: 0 件" in report),
+        ("VerifySummary parsed", "ZeroPingPass=`True`" in report),
+        ("ApiProbe parsed", "サンプル数**: 1 件 (`Clogged=True`: 0 件)" in report),
+    ]
+    failed = [name for name, ok in checks if not ok]
+    if failed:
+        print(f"[FAIL] analyze_sss_logs.py --self-test failed: {', '.join(failed)}", file=sys.stderr)
+        return 1
+    print(f"[PASS] analyze_sss_logs.py --self-test ({len(checks)}/{len(checks)} checks passed)")
+    return 0
+
+
 def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
     parser = argparse.ArgumentParser(description="Analyze SSS Phase 0/1 structured logs.")
-    parser.add_argument("log_file", help="Path to VRChat output_log_*.txt")
+    parser.add_argument("log_file", nargs="?", default=None, help="Path to VRChat output_log_*.txt (defaults to latest in VRChat log dir)")
     parser.add_argument("--out", help="Optional output Markdown path", default="")
+    parser.add_argument("--log-dir", help="Optional VRChat log directory override for auto-discovery", default="")
+    parser.add_argument("--self-test", action="store_true", help="Run built-in synthetic log parser self-test and exit")
     args = parser.parse_args()
 
-    lp = Path(args.log_file)
+    if args.self_test:
+        sys.exit(run_self_test())
+
+    if args.log_file:
+        lp = Path(args.log_file)
+    else:
+        dir_override = Path(args.log_dir) if args.log_dir else None
+        lp = find_latest_vrc_log(dir_override)
+        if lp is None:
+            print("Error: No VRChat output_log_*.txt found. Specify log_file explicitly or check --log-dir.", file=sys.stderr)
+            sys.exit(1)
+        print(f"[Auto-Detected] {lp}", file=sys.stderr)
+
     if not lp.exists():
         print(f"Error: log file not found: {lp}", file=sys.stderr)
         sys.exit(1)

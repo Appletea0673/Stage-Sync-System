@@ -64,7 +64,8 @@
 - Unity メニュー `Tools > Stage Sync System > Test > Dump SDK API Surface (No.21)` から `Stats` / `Networking` / `VRCPlayerApi` / `BaseVRCVideoPlayer` の public メンバーを決定的にダンプし、`docs/api-audit/SSS_ApiSurfaceDump_sdk-3.10.5.md` へ出力（`RoundTripTime` が `[UNDOCUMENTED CANDIDATE]` に出ることを検算）。
 
 ### 3.4 構造化ログ解析ツール（`tools/analyze_sss_logs.py`）
-- `[SSS-RttShadow]` / `[SSS-Start]` / `[SSS-VerifySeek]` / `[SSS-Delay]` を自動集計し、Phase 0 分布・No.23 検証シーク発火率・No.22 ペア比較を Markdown 出力する。
+- `[SSS-RttShadow]` / `[SSS-Start]` / `[SSS-VerifySeek]` / `[SSS-Delay]` を自動集計し、Phase 0 分布・No.23 検証シーク発火率・No.22 ペア比較・上演中 `[SSS-RttShadow]` ゼロ件検証を Markdown 出力する。
+- 引数省略時は `%USERPROFILE%\AppData\LocalLow\VRChat\VRChat\output_log_*.txt` の最新ファイルを自動検出し、`--self-test` で内蔵の動作チェックを実行できる。
 
 ---
 
@@ -76,7 +77,14 @@
 3. Unity メニュー `Tools > Stage Sync System > Test > Dump SDK API Surface (No.21)` を実行し、`docs/api-audit/SSS_ApiSurfaceDump_sdk-3.10.5.md` に `RoundTripTime` が `[UNDOCUMENTED CANDIDATE]` として出力されることを検算する。
 4. テスト対象シーンに以下をセットアップする（テスト終了後は `Remove All Test Monitors` で一括除去可能）：
    - `Tools > Stage Sync System > Test > Setup Phase 1 Test Rig (All)`
-5. テスト動画（`sss_sync_test_60fps_allintra.mp4`）を使用し、OBS（1920×1080・60fps CFR・カメラ固定）で録画準備を行う。
+5. Python ログ解析ツールの事前動作チェックを実行する：
+   ```powershell
+   python --version
+   python tools\analyze_sss_logs.py --self-test
+   python tools\analyze_sss_logs.py
+   ```
+   * `--self-test` が `[PASS]` となり、引数なし実行で最新 `output_log_*.txt` が自動検出されることを確認する。
+6. テスト動画（`sss_sync_test_60fps_allintra.mp4`）を使用し、OBS（1920×1080・60fps CFR・カメラ固定）で録画準備を行う。
 
 ### 4.2 テスト 0：入室ウォームアップ ＆ Resume ラグ計測（1P/2P・約 1 分）
 1. ワールドへ入室し、**15 秒間操作せず待機** する（`Ev=Warmup` と `Ev=RttChange` を収集）。
@@ -97,9 +105,9 @@
 2. 確認ポイント：`ZeroPlaybackPing: PASS (rpcCount=0)` が維持され、途中参加者がシーク合流（`Mode=SeekJoin`）で同期すること。
 
 ### 4.6 ログ解析・判定手順
-テスト終了後、観測者の `output_log_*.txt` に対して以下を実行する：
+テスト終了後、以下を実行する（引数省略時は最新の `output_log_*.txt` を自動検出。個別指定したい場合は第 1 引数にパスを渡す）：
 ```powershell
-python tools\analyze_sss_logs.py "<path-to-output_log.txt>" --out docs\phase0_1_log_report.md
+python tools\analyze_sss_logs.py --out docs\phase0_1_log_report.md
 ```
 - **Phase 2 移行ゲート（合格条件）**:
   1. **No.23 リグレッション**: Test 2（`eu`）で `+105.1 ms` 動画先行バグが非再現、正常系で検証シークが過剰発火しない、途中参加で `ZeroPlaybackPing: PASS`。
@@ -123,6 +131,8 @@ python tools\analyze_sss_logs.py "<path-to-output_log.txt>" --out docs\phase0_1_
   * `Tools > Stage Sync System > Test > Run Automated Verification Tests` を実行し、No.23 / No.22 / No.21 の新規テストを含む全件がパスすること。
 - [ ] **T26-03 No.21 API ダンプ検算 (`SSSApiSurfaceDump`)**:
   * `Tools > Stage Sync System > Test > Dump SDK API Surface (No.21)` を実行し、`RoundTripTime` が `[UNDOCUMENTED CANDIDATE]` として出力されること。
+- [ ] **T26-12 Python ログ解析ツール動作チェック (`analyze_sss_logs.py`)**:
+  * `python tools\analyze_sss_logs.py --self-test` が `[PASS]` で終了し、引数なし実行 `python tools\analyze_sss_logs.py` で最新 `output_log_*.txt` が自動検出されてレポート出力できること。
 
 ### 5.2 Phase 0 最小計測・No.22 影モード
 - [ ] **T26-04 RTT 実効更新間隔・ウォームアップ取得**:
@@ -147,7 +157,7 @@ python tools\analyze_sss_logs.py "<path-to-output_log.txt>" --out docs\phase0_1_
 ### テスト実施記録
 | 実施日 | テスター | Unity バージョン | RP | 合格数 / 全数 | 備考 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `2026-__-__` | | `2022.3.22f1` | | `___ / 11` | |
+| `2026-__-__` | | `2022.3.22f1` | | `___ / 12` | |
 
 ---
 

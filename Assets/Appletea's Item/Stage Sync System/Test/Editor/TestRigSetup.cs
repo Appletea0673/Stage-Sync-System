@@ -56,11 +56,11 @@ namespace AppleteaSystems.StageSyncSystem
         public static void RemoveAllMenu()
         {
             int removed = 0;
-            removed += DestroyIfFound(Object.FindObjectOfType<SSSDelayDebugMonitor>(true)?.gameObject ?? GameObject.Find(DelayMonitorObjectName));
-            removed += DestroyIfFound(Object.FindObjectOfType<SSSRttShadowMonitor>(true)?.gameObject ?? GameObject.Find(RttShadowObjectName));
-            removed += DestroyIfFound(Object.FindObjectOfType<SSSMechanicalSyncTrigger>(true)?.gameObject ?? GameObject.Find(TriggerObjectName));
+            removed += DestroyIfFound(FindSceneObject<SSSDelayDebugMonitor>(DelayMonitorObjectName));
+            removed += DestroyIfFound(FindSceneObject<SSSRttShadowMonitor>(RttShadowObjectName));
+            removed += DestroyIfFound(FindSceneObject<SSSMechanicalSyncTrigger>(TriggerObjectName));
             removed += DestroyIfFound(GameObject.Find(CalibrationDirectionName));
-            removed += DestroyIfFound(Object.FindObjectOfType<SSSRuntimeVerificationSuite>(true)?.gameObject ?? GameObject.Find(SuiteObjectName));
+            removed += DestroyIfFound(FindSceneObject<SSSRuntimeVerificationSuite>(SuiteObjectName));
 
             if (removed > 0)
             {
@@ -73,6 +73,12 @@ namespace AppleteaSystems.StageSyncSystem
             }
         }
 
+        private static GameObject FindSceneObject<T>(string fallbackName) where T : Component
+        {
+            T comp = Object.FindObjectOfType<T>(true);
+            return comp != null ? comp.gameObject : GameObject.Find(fallbackName);
+        }
+
         private static int DestroyIfFound(GameObject target)
         {
             if (target == null) return 0;
@@ -82,15 +88,25 @@ namespace AppleteaSystems.StageSyncSystem
 
         private static void SetupDelayMonitor(SSSCore core)
         {
-            GameObject rootObj = TestCanvasSetupUtility.InstantiateOrCreateWorldCanvas(
-                DelayMonitorObjectName,
-                DelayMonitorPrefabPath,
-                new Vector3(1.15f, 1.15f, 0.2f),
-                new Vector2(960f, 440f),
-                0.0012f,
-                "<b>[SSS Delay HUD]</b>\nWaiting for runtime initialization...",
-                out Text uiText
-            );
+            SSSDelayDebugMonitor existing = Object.FindObjectOfType<SSSDelayDebugMonitor>(true);
+            GameObject rootObj = existing != null ? existing.gameObject : null;
+            Text uiText = null;
+            if (rootObj == null)
+            {
+                rootObj = TestCanvasSetupUtility.InstantiateOrCreateWorldCanvas(
+                    DelayMonitorObjectName,
+                    DelayMonitorPrefabPath,
+                    new Vector3(1.15f, 1.15f, 0.2f),
+                    new Vector2(960f, 440f),
+                    0.0012f,
+                    "<b>[SSS Delay HUD]</b>\nWaiting for runtime initialization...",
+                    out uiText
+                );
+            }
+            else
+            {
+                uiText = rootObj.GetComponentInChildren<Text>(true);
+            }
 
             RectTransform rootRect = rootObj.GetComponent<RectTransform>();
             if (rootRect != null) rootRect.sizeDelta = new Vector2(960f, 440f);
