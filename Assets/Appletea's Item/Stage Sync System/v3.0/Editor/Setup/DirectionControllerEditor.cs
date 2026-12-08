@@ -309,13 +309,39 @@ namespace AppleteaSystems.StageSyncSystem
                 if (baseDelayProp != null)
                 {
                     EditorGUILayout.PropertyField(baseDelayProp, new GUIContent(isJapanese ? "基本システム遅延 (ms)" : "Base System Delay (ms)"));
-                    if (baseDelayProp.intValue < 0) baseDelayProp.intValue = 0;
+                    baseDelayProp.intValue = Mathf.Clamp(baseDelayProp.intValue, 0, 500);
+                    if (baseDelayProp.intValue == 260)
+                    {
+                        EditorGUILayout.BeginHorizontal();
+                        EditorGUILayout.HelpBox(
+                            isJapanese
+                                ? "旧既定値 260ms が残っています（RTT 方式の推奨値は 180ms）。"
+                                : "Legacy default 260ms detected (recommended for RTT mode: 180ms).",
+                            MessageType.Warning
+                        );
+                        if (GUILayout.Button(isJapanese ? "180ms に更新" : "Set 180ms", GUILayout.Width(96f), GUILayout.Height(36f)))
+                        {
+                            baseDelayProp.intValue = 180;
+                        }
+                        EditorGUILayout.EndHorizontal();
+                    }
+                }
+                SerializedProperty humanOffsetProp = SSS_Core.FindProperty("_performerHumanOffsetMs");
+                if (humanOffsetProp != null)
+                {
+                    EditorGUILayout.PropertyField(humanOffsetProp, new GUIContent(isJapanese ? "演者人間反応オフセット (ms)" : "Performer Human Offset (ms)"));
+                    humanOffsetProp.intValue = Mathf.Clamp(humanOffsetProp.intValue, -200, 200);
                 }
                 SerializedProperty audienceDelayProp = SSS_Core.FindProperty("AudienceDelays");
                 if (audienceDelayProp != null)
                 {
-                    EditorGUILayout.PropertyField(audienceDelayProp, new GUIContent(isJapanese ? "フォールバック遅延 (ms)" : "Fallback Audience Delay (ms)"));
+                    EditorGUILayout.PropertyField(audienceDelayProp, new GUIContent(isJapanese ? "フォールバック遅延 (ms)" : "Fallback Performer Delay (ms)"));
                     if (audienceDelayProp.intValue < 0) audienceDelayProp.intValue = 0;
+                }
+                SerializedProperty forceFallbackProp = SSS_Core.FindProperty("_forceFixedFallbackDelay");
+                if (forceFallbackProp != null)
+                {
+                    EditorGUILayout.PropertyField(forceFallbackProp, new GUIContent(isJapanese ? "固定フォールバック強制" : "Force Fixed Fallback"));
                 }
                 SerializedProperty syncAccuracyProp = SSS_Core.FindProperty("SyncAccuracy");
                 if (syncAccuracyProp != null)
@@ -341,8 +367,10 @@ namespace AppleteaSystems.StageSyncSystem
                 GUILayout.FlexibleSpace();
                 if (GUILayout.Button(isJapanese ? "デフォルトに戻す" : "Reset to Defaults", GUILayout.Width(140f)))
                 {
-                    if (baseDelayProp != null) baseDelayProp.intValue = 260;
-                    if (audienceDelayProp != null) audienceDelayProp.intValue = 370;
+                    if (baseDelayProp != null) baseDelayProp.intValue = 180;
+                    if (humanOffsetProp != null) humanOffsetProp.intValue = 0;
+                    if (audienceDelayProp != null) audienceDelayProp.intValue = 200;
+                    if (forceFallbackProp != null) forceFallbackProp.boolValue = false;
                     if (syncAccuracyProp != null) syncAccuracyProp.floatValue = 0.04f;
                     if (readyTimeoutProp != null) readyTimeoutProp.floatValue = 25.0f;
                     if (errorThresholdProp != null) errorThresholdProp.floatValue = 50.0f;

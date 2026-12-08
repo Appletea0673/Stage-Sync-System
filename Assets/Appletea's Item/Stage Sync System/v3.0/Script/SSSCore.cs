@@ -4,6 +4,7 @@ using UnityEngine.Playables;
 using VRC.SDKBase;
 using VRC.SDK3.Data;
 using VRC.SDK3.Components.Video;
+using VRC.SDK3.Network;
 using VRC.SDK3.Video.Components.Base;
 using VRC.SDK3.UdonNetworkCalling;
 using VRC.Udon.Common.Interfaces;
@@ -69,12 +70,16 @@ namespace AppleteaSystems.StageSyncSystem
 
         [Header("Manual Parameters")]
         [SerializeField]
-        [Tooltip("Milliseconds (VRChat avatar IK interpolation & pipeline base delay added to dynamic latency calculation)")]
-        int BaseSystemDelay = 260;
+        [Tooltip("Milliseconds (VRChat avatar IK interpolation & pipeline base delay added to dynamic latency calculation, 0-500ms)")]
+        int BaseSystemDelay = 180;
 
         [SerializeField]
-        [Tooltip("Milliseconds (Fallback delay when dynamic latency calculation is unavailable or forced to fallback)")]
-        int AudienceDelays = 370;
+        [Tooltip("Milliseconds (Performer human reaction offset, -150 to +150ms recommended, hard limit +/-200ms)")]
+        int _performerHumanOffsetMs = 0;
+
+        [SerializeField]
+        [Tooltip("Milliseconds (Fallback performer lead when dynamic latency calculation is unavailable or forced to fallback)")]
+        int AudienceDelays = 200;
 
         [SerializeField]
         [Tooltip("Timeline sync drift threshold in seconds")]
@@ -189,6 +194,25 @@ namespace AppleteaSystems.StageSyncSystem
         int _avProErrorCountInSession = 0;
         bool _hasFallenBackInSession = false;
         bool _useFallbackDelay = false;
+
+        [Header("RTT Delay Estimator (Phase 2 / No.22)")]
+        [SerializeField] bool _useRttDelayEstimator = true;
+        [SerializeField] bool _forceFixedFallbackDelay = false;
+        [SerializeField] float _rttSampleIntervalSeconds = 1.0f;
+        [SerializeField] int _rttMaxValidMs = 5000;
+        [SerializeField] int _rttMaxJumpMs = 500;
+        [SerializeField] int _rttGuardFailThreshold = 3;
+
+        const int RttRingCapacity = 5;
+        int[] _rttRing = new int[RttRingCapacity];
+        int _rttRingCount = 0;
+        int _rttRingWriteIdx = 0;
+        int _rttPrevValidMs = -1;
+        int _rttConsecutiveFailCount = 0;
+        bool _rttGuardFallbackActive = false;
+        bool _isRttPollScheduled = false;
+        float _rttMedianMs = -1f;
+        int _lastReportedPerformerOffsetMs = -99999;
 
         [Header("Observability (Structured Logging)")]
         [SerializeField] bool _enableStructuredLog = false;
@@ -527,13 +551,59 @@ namespace AppleteaSystems.StageSyncSystem
 
         public bool IsCurrentlyUsingFallbackDelay()
         {
-            if (_useFallbackDelay) return true;
+            if (_useFallbackDelay || _forceFixedFallbackDelay) return true;
+            if (_useRttDelayEstimator && _rttGuardFallbackActive) return true;
             int playerCount = VRCPlayerApi.GetPlayerCount();
             // インスタンス人数が1人の場合は通信相手が存在せず遅延計算が不可能なためFallback表記（2人以上はOperational）
             if (playerCount < 2) return true;
             // 上演開始時点でFallback開始だった場合、または演者がいるにもかかわらず遅延計測値が未取得の場合もFallback表記
             if (_isStagePlaying && (_stageStartedInFallback || (HasActivePerformer() && !_hasMeasuredNetworkDelay))) return true;
             return false;
+        }
+
+        public bool UseRttDelayEstimator => _useRttDelayEstimator;
+        public bool IsRttGuardFallbackActive => _rttGuardFallbackActive;
+        public float RttMedianMs => _rttMedianMs;
+
+        public bool ForceFixedFallbackDelay
+        {
+            get => _forceFixedFallbackDelay;
+            set
+            {
+                if (_forceFixedFallbackDelay == value) return;
+                _forceFixedFallbackDelay = value;
+                if (!_isStagePlaying || !_isStageOffsetLocked)
+                {
+                    ApplyOffset();
+                }
+                if (_uiController != null)
+                {
+                    _uiController.RefreshDelayStatusUI();
+                }
+            }
+        }
+
+        public int PerformerHumanOffsetMs
+        {
+            get => _performerHumanOffsetMs;
+            set
+            {
+                int clamped = Mathf.Clamp(value, -200, 200);
+                if (_performerHumanOffsetMs == clamped) return;
+                _performerHumanOffsetMs = clamped;
+                if (!_isStagePlaying || !_isStageOffsetLocked)
+                {
+                    ApplyOffset();
+                    if (_isPerformer && !_isStagePlaying)
+                    {
+                        SyncLocalPerformerState();
+                    }
+                }
+                if (_uiController != null)
+                {
+                    _uiController.RefreshDelayStatusUI();
+                }
+            }
         }
 
         public GameObject[] PerformerEnableObjects
@@ -719,6 +789,12 @@ namespace AppleteaSystems.StageSyncSystem
             {
                 _performerUIController.RefreshViewState();
             }
+
+            if (_useRttDelayEstimator)
+            {
+                SampleRttNow();
+                ScheduleRttPollIfNeeded();
+            }
         }
 
         public override void OnPlayerJoined(VRCPlayerApi player)
@@ -760,6 +836,11 @@ namespace AppleteaSystems.StageSyncSystem
 
             if (Utilities.IsValid(player) && player.isLocal)
             {
+                if (_useRttDelayEstimator)
+                {
+                    SampleRttNow();
+                    ScheduleRttPollIfNeeded();
+                }
                 ApplyOffset();
                 SendCustomEventDelayedSeconds(nameof(RequestLatencyUpdate), 1.5f);
             }
@@ -838,6 +919,14 @@ namespace AppleteaSystems.StageSyncSystem
                 if (_localStartedSessionId != _playbackSessionId)
                 {
                     _localStageRepPerformerOffsetMs = _stageRepPerformerOffsetMs;
+                    if (_useRttDelayEstimator && !_isStageOffsetLocked)
+                    {
+                        SampleRttNow();
+                        if (_hasMeasuredNetworkDelay)
+                        {
+                            _isStageOffsetLocked = true;
+                        }
+                    }
                     ApplyOffset();
                     if (IsVideoPlayerPlaying())
                     {
@@ -853,11 +942,13 @@ namespace AppleteaSystems.StageSyncSystem
                                 _staggeredStartSessionId = _playbackSessionId;
                                 MuteVideoPlayerForLoading();
                                 PauseLocalVideoPlayerAtZero();
+                                Debug.Log($"[SSS-Start] Session={_playbackSessionId} Role=Aud Mode=StaggeredWait oRepMs={_localStageRepPerformerOffsetMs} oLocalMs={localOffMs} WaitMs={waitMs}");
                                 SendCustomEventDelayedSeconds(nameof(OnAudienceStaggeredStart), waitMs / 1000f);
                             }
                             else
                             {
                                 _lastStartWasSeekJoin = true;
+                                Debug.Log($"[SSS-Start] Session={_playbackSessionId} Role=Aud Mode=SeekJoin oRepMs={_localStageRepPerformerOffsetMs} oLocalMs={localOffMs} WaitMs={waitMs}");
                                 ExecuteLocalStagePlaybackStart(true);
                             }
                         }
@@ -888,6 +979,12 @@ namespace AppleteaSystems.StageSyncSystem
             if (_performerUIController != null)
             {
                 _performerUIController.RefreshViewState();
+            }
+
+            if (_useRttDelayEstimator)
+            {
+                SampleRttNow();
+                ScheduleRttPollIfNeeded();
             }
         }
 
@@ -1054,12 +1151,38 @@ namespace AppleteaSystems.StageSyncSystem
                     Iwasync_core.RequestSerialization();
                 }
 #endif
-                RestoreVideoPlayerVolume();
-                ResumeLocalVideoPlayer();
-                ApplyOffset();
-                SeekLocalVideoToCurrentStageTime();
-                SyncActiveDirection(true);
-                SyncTimelineToTargetStageTime();
+                if (_useRttDelayEstimator && !_isStageOffsetLocked)
+                {
+                    SampleRttNow();
+                    if (_hasMeasuredNetworkDelay)
+                    {
+                        _isStageOffsetLocked = true;
+                    }
+                }
+                if (_localStartedSessionId != _playbackSessionId)
+                {
+                    _localStartedSessionId = _playbackSessionId;
+                    _localStageRepPerformerOffsetMs = _stageRepPerformerOffsetMs;
+                    _lastStartWasSeekJoin = true;
+                    ApplyOffset();
+                    int localOffMs = Mathf.RoundToInt(GetOffsetSeconds() * 1000f);
+                    int waitMs = _stageStartServerTime != 0
+                        ? ComputeAudienceStaggeredWaitMsPure(Networking.GetServerTimeInMilliseconds(), _stageStartServerTime, _localStageRepPerformerOffsetMs, localOffMs)
+                        : 0;
+                    _lastStaggeredWaitMs = waitMs;
+                    Debug.Log($"[SSS-Start] Session={_playbackSessionId} Role={(_isPerformer ? "Perf" : "Aud")} Mode=SeekJoin oRepMs={_localStageRepPerformerOffsetMs} oLocalMs={localOffMs} WaitMs={waitMs}");
+                    ExecuteLocalStagePlaybackStart(true);
+                    SyncTimelineToTargetStageTime();
+                }
+                else
+                {
+                    RestoreVideoPlayerVolume();
+                    ResumeLocalVideoPlayer();
+                    ApplyOffset();
+                    SeekLocalVideoToCurrentStageTime();
+                    SyncActiveDirection(true);
+                    SyncTimelineToTargetStageTime();
+                }
             }
         }
 
@@ -2580,6 +2703,11 @@ namespace AppleteaSystems.StageSyncSystem
 
         public void RequestLatencyUpdate()
         {
+            if (_useRttDelayEstimator)
+            {
+                SampleRttNow();
+                return;
+            }
             if (_isStagePlaying) return;
             if (!Utilities.IsValid(Networking.LocalPlayer)) return;
             if (!HasActivePerformer() || _useFallbackDelay) return;
@@ -2590,13 +2718,13 @@ namespace AppleteaSystems.StageSyncSystem
         [NetworkCallable(100)]
         public void NetRequestBeaconPings()
         {
-            if (_isStagePlaying) return;
+            if (_useRttDelayEstimator || _isStagePlaying) return;
             TriggerBeaconLatencyPing();
         }
 
         private void TriggerBeaconLatencyPing()
         {
-            if (_isStagePlaying) return;
+            if (_useRttDelayEstimator || _isStagePlaying) return;
             if (!Utilities.IsValid(Networking.LocalPlayer)) return;
             if (!HasActivePerformer() || _useFallbackDelay) return;
             int beaconOrder = GetLocalBeaconIndex();
@@ -3308,8 +3436,109 @@ namespace AppleteaSystems.StageSyncSystem
             return 0f;
         }
 
+        public int EvaluateRttSamplePure(int rawRttMs, int prevValidRttMs, int maxValidMs, int maxJumpMs)
+        {
+            if (rawRttMs <= 0 || rawRttMs > maxValidMs) return 1;
+            if (prevValidRttMs > 0 && Mathf.Abs(rawRttMs - prevValidRttMs) > maxJumpMs) return 2;
+            return 0;
+        }
+
+        public float ComputeClampedPerformerOffsetSecondsPure(int baseSystemDelayMs, int humanOffsetMs, float networkDelaySec)
+        {
+            float baseSec = Mathf.Clamp(baseSystemDelayMs, 0, 500) / 1000f;
+            float humanSec = Mathf.Clamp(humanOffsetMs, -200, 200) / 1000f;
+            return Mathf.Clamp(baseSec + humanSec + networkDelaySec, 0f, 1.5f);
+        }
+
+        private void ScheduleRttPollIfNeeded()
+        {
+            if (!_useRttDelayEstimator || _isRttPollScheduled) return;
+            if (_isStagePlaying && !_isWaitingForReady && _isStageOffsetLocked) return;
+            _isRttPollScheduled = true;
+            float interval = Mathf.Max(0.5f, _rttSampleIntervalSeconds);
+            SendCustomEventDelayedSeconds(nameof(PollRttDelaySample), interval);
+        }
+
+        public void PollRttDelaySample()
+        {
+            _isRttPollScheduled = false;
+            if (!_useRttDelayEstimator) return;
+            if (_isStagePlaying && !_isWaitingForReady && _isStageOffsetLocked)
+            {
+                _hasPendingLatencyUpdate = true;
+                return;
+            }
+            SampleRttNow();
+            ScheduleRttPollIfNeeded();
+        }
+
+        public void SampleRttNow()
+        {
+            if (!_useRttDelayEstimator) return;
+            if (_isStagePlaying && !_isWaitingForReady && _isStageOffsetLocked)
+            {
+                _hasPendingLatencyUpdate = true;
+                return;
+            }
+
+            int rawRtt = Stats.RoundTripTime;
+            if (!Networking.IsNetworkSettled && rawRtt <= 0) return;
+
+            int eval = EvaluateRttSamplePure(rawRtt, _rttPrevValidMs, _rttMaxValidMs, _rttMaxJumpMs);
+            if (eval != 0)
+            {
+                _rttConsecutiveFailCount++;
+                if (_rttConsecutiveFailCount >= _rttGuardFailThreshold && !_rttGuardFallbackActive)
+                {
+                    _rttGuardFallbackActive = true;
+                    Debug.Log($"[SSS-Delay] Ev=RttGuardFallback Reason={(eval == 1 ? "Range" : "Jump")} RawRtt={rawRtt} PrevRtt={_rttPrevValidMs} FailCount={_rttConsecutiveFailCount}");
+                    ApplyOffset();
+                    if (_uiController != null) _uiController.RefreshDelayStatusUI();
+                }
+                return;
+            }
+
+            _rttConsecutiveFailCount = 0;
+            bool wasGuardFallback = _rttGuardFallbackActive;
+            _rttGuardFallbackActive = false;
+            _rttPrevValidMs = rawRtt;
+
+            _rttRing[_rttRingWriteIdx] = rawRtt;
+            _rttRingWriteIdx = (_rttRingWriteIdx + 1) % RttRingCapacity;
+            if (_rttRingCount < RttRingCapacity) _rttRingCount++;
+
+            int[] tmp = new int[_rttRingCount];
+            for (int i = 0; i < _rttRingCount; i++) tmp[i] = _rttRing[i];
+            _rttMedianMs = ComputeMedianFromBuffer(tmp, _rttRingCount);
+
+            float prevDelay = _networkDelay;
+            _networkDelay = Mathf.Clamp((_rttMedianMs * 0.5f) / 1000f, 0f, 1.0f);
+            _hasMeasuredNetworkDelay = true;
+            _lastLatencyRecalcTime = Time.time;
+
+            if (wasGuardFallback || Mathf.Abs(_networkDelay - prevDelay) > 0.001f)
+            {
+                ApplyOffset();
+                if (_isPerformer && !_isStagePlaying)
+                {
+                    int curOffMs = Mathf.RoundToInt(GetOffsetSeconds() * 1000f);
+                    if (Mathf.Abs(curOffMs - _lastReportedPerformerOffsetMs) >= 5)
+                    {
+                        _lastReportedPerformerOffsetMs = curOffMs;
+                        SyncLocalPerformerState();
+                    }
+                }
+                if (_uiController != null) _uiController.RefreshDelayStatusUI();
+            }
+        }
+
         public void UpdateNetworkDelay()
         {
+            if (_useRttDelayEstimator)
+            {
+                SampleRttNow();
+                return;
+            }
             // 上演中かつ既に自分のオフセットが確定している既存プレイヤーは、上演終了まで遅延再計算・オフセット更新を保留する
             if (_isStagePlaying && !_isWaitingForReady && _isStageOffsetLocked)
             {
@@ -3624,6 +3853,10 @@ namespace AppleteaSystems.StageSyncSystem
                 {
                     TriggerBeaconLatencyPing();
                 }
+            }
+            if (_useRttDelayEstimator)
+            {
+                ScheduleRttPollIfNeeded();
             }
         }
 
@@ -4419,6 +4652,18 @@ namespace AppleteaSystems.StageSyncSystem
             if (!HasActivePerformer())
             {
                 return 0f;
+            }
+            if (_useRttDelayEstimator)
+            {
+                if (IsCurrentlyUsingFallbackDelay() || !_hasMeasuredNetworkDelay)
+                {
+                    return _isPerformer ? (Mathf.Clamp(AudienceDelays, 0, 1000) / 1000f) : 0f;
+                }
+                if (_isPerformer)
+                {
+                    return ComputeClampedPerformerOffsetSecondsPure(BaseSystemDelay, _performerHumanOffsetMs, _networkDelay);
+                }
+                return -_networkDelay;
             }
             if (_delayEstimatorMode == 1)
             {

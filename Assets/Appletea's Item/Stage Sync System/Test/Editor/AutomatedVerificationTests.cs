@@ -331,6 +331,23 @@ namespace AppleteaSystems.StageSyncSystem
                     Mathf.Approximately(shadow.ComputeShadowRttOffsetMsPure(false, 20f, true, 180, 0, 200), 0f));
                 Check("No.21 Audit Tool: SSSApiSurfaceDump.DumpSdkApiSurface exists",
                     typeof(SSSApiSurfaceDump).GetMethod("DumpSdkApiSurface", flags) != null);
+
+                // 8. Phase 2 Step 2A (RTT 適用切替 & バグ 1 途中参加修正) テスト
+                Check("Phase 2 Step 2A: SSSCore.UseRttDelayEstimator == true by default", core23.UseRttDelayEstimator);
+                Check("Phase 2 Step 2A: EvaluateRttSamplePure OK", core23.EvaluateRttSamplePure(22, 20, 5000, 500) == 0);
+                Check("Phase 2 Step 2A: EvaluateRttSamplePure RangeError (<=0 or >5000)",
+                    core23.EvaluateRttSamplePure(0, 20, 5000, 500) == 1 &&
+                    core23.EvaluateRttSamplePure(6000, 20, 5000, 500) == 1);
+                Check("Phase 2 Step 2A: EvaluateRttSamplePure JumpError (>500)",
+                    core23.EvaluateRttSamplePure(700, 20, 5000, 500) == 2);
+                Check("Phase 2 Step 2A: ComputeClampedPerformerOffsetSecondsPure (180+0+0.015=0.195)",
+                    Mathf.Approximately(core23.ComputeClampedPerformerOffsetSecondsPure(180, 0, 0.015f), 0.195f));
+                Check("Phase 2 Step 2A: ComputeClampedPerformerOffsetSecondsPure clamps extremes",
+                    Mathf.Approximately(core23.ComputeClampedPerformerOffsetSecondsPure(999, 500, 0.1f), 0.8f));
+                Check("Phase 2 Bug 1 Fix: SSSCore.OnVideoStart handles late-join Mode=SeekJoin",
+                    !string.IsNullOrEmpty(coreSource) && coreSource.Contains("Mode=SeekJoin") && coreSource.Contains("_localStartedSessionId != _playbackSessionId"));
+                Check("Phase 2 Editor: DirectionControllerEditor warns on legacy 260ms",
+                    !string.IsNullOrEmpty(editorSource) && editorSource.Contains("baseDelayProp.intValue == 260"));
             }
             finally
             {
