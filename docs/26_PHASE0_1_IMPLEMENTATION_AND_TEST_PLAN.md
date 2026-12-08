@@ -51,13 +51,14 @@
     - 演者側：原則無効（`250ms` 超の致命的フリーズ時のみ）
 - **途中参加 1-RPC 漏洩バグ修正**: `UpdatePerformerIdList()` の `RequestLatencyUpdate()` 呼び出しを `!_isStagePlaying` でガード。
 
-### 3.2 Phase 0 最小計測 ＋ No.22 独立影モード（`SSSRttShadowMonitor.cs` / `RttShadowSetup.cs`）
+### 3.2 Phase 0 最小計測 ＋ No.22 独立影モード ＋ No.21 段階 D 相乗りプローブ（`SSSRttShadowMonitor.cs` / `RttShadowSetup.cs`）
 - 読み取り専用の独立コンポーネントとして実装（`Update()` 内、上演中 `isStageActive` はログ出力完全停止）。
 - **Phase 0 計測**:
   - `Stats.RoundTripTime` の毎フレーム値変化検出（`Ev=RttChange`, `DeltaMs`）
   - 入室後 15 秒間の 0.5 秒間隔ウォームアップログ（`Ev=Warmup`）
   - `LocalResumeSeq` / `LocalResumeRealtime` を用いた `Play()` → 動画時刻進行までの `ResumeLagMs` 計測
 - **No.22 影モード**: `N=5` 中央値、レンジ/跳躍異常値ガード（3 回連続でフォールバック）、`StageStart` / `StageEnd` での現行方式とのペア比較ログ `[SSS-RttShadow]`。
+- **No.21 段階 D 相乗りプローブ（上演前 2 秒間隔 `Ev=ApiProbe`）**: `VRC.Udon.VRCWrapperModules.dll` で extern 公開確認済みの 7 API（`Networking.IsNetworkSettled`, `Networking.IsClogged`, `Stats.GroupDelay`, `Stats.ReceiveInterval`, `Stats.UpdateInterval`, `Stats.HitchesPerNetworkTick`, `Stats.ThroughputPercentage`）を読み取り専用で記録（`BaseVRCVideoPlayer.SetIndexMarker` / `SyncIndexPosition` は extern 未公開のため除外）。
 
 ### 3.3 並行枠 No.21（`SSSApiSurfaceDump.cs`）
 - Unity メニュー `Tools > Stage Sync System > Test > Dump SDK API Surface (No.21)` から `Stats` / `Networking` / `VRCPlayerApi` / `BaseVRCVideoPlayer` の public メンバーを決定的にダンプし、`docs/api-audit/SSS_ApiSurfaceDump_sdk-3.10.5.md` へ出力（`RoundTripTime` が `[UNDOCUMENTED CANDIDATE]` に出ることを検算）。
@@ -106,6 +107,10 @@ python tools\analyze_sss_logs.py "<path-to-output_log.txt>" --out docs\phase0_1_
   1. **No.23 リグレッション**: Test 2（`eu`）で `+105.1 ms` 動画先行バグが非再現、正常系で検証シークが過剰発火しない、途中参加で `ZeroPlaybackPing: PASS`。
   2. **No.22 影モード**: `Delta(Legacy - RTT/2)` が `+8〜+16 ms/人` の範囲に整合し、異常値ガード誤発動ゼロ、収束時間 5 秒以内。
   3. **Phase 0**: `RttChange` 実効更新間隔と `Warmup` 安定時間から、Phase 2 本番実装のサンプリング間隔と確定条件を決定できること。
+- **No.21 段階 D 相乗りプローブ → Phase 2/3 取り込み分岐**:
+  - `Networking.IsNetworkSettled`: ウォームアップ完了（`Warmup` 安定）と一致すれば Phase 2 の確定条件補助に採用。
+  - `Networking.IsClogged` / `HitchesPerNetworkTick` / `ThroughputPercentage`: 異常時のみ反応すれば Phase 2 信頼度補助指標へ。
+  - `Stats.GroupDelay` / `ReceiveInterval` / `UpdateInterval`: 有効値が得られれば Phase 3（No.24 T1 交絡分離・群衆補正）の直接入力として採用（M1 完了後に投入）。
 
 ---
 
@@ -138,11 +143,13 @@ python tools\analyze_sss_logs.py "<path-to-output_log.txt>" --out docs\phase0_1_
   * `[SSS-VerifySeek]` が開始約 1.75 秒後に 1 回だけ記録され、正常系で不要な再シークが連発しないこと。
 - [ ] **T26-10 途中参加 1-RPC 漏洩修正**:
   * 上演中の途中参加が発生しても `ZeroPlaybackPing: PASS (rpcCount=0)` が維持され、途中参加者がシーク合流で同期すること。
+- [ ] **T26-11 No.21 段階 D 相乗りプローブ実機裏取り**:
+  * Low-Ping / High-Ping 両条件で `Ev=ApiProbe` が記録され、`analyze_sss_logs.py` の Section 5 で集計・Phase 2/3 取り込み判断ができること。
 
 ### テスト実施記録
 | 実施日 | テスター | Unity バージョン | RP | 合格数 / 全数 | 備考 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `2026-__-__` | | `2022.3.22f1` | | `___ / 10` | |
+| `2026-__-__` | | `2022.3.22f1` | | `___ / 11` | |
 
 ---
 

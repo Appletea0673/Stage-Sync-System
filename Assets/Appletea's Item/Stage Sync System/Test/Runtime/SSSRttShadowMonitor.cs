@@ -1,5 +1,6 @@
 using UdonSharp;
 using UnityEngine;
+using VRC.SDK3.Data;
 using VRC.SDK3.Network;
 using VRC.SDKBase;
 
@@ -27,6 +28,9 @@ namespace AppleteaSystems.StageSyncSystem
         [Header("Phase 0 Warmup Logging")]
         [SerializeField] private float _warmupLogDurationSeconds = 15.0f;
         [SerializeField] private float _warmupLogIntervalSeconds = 0.5f;
+
+        [Header("No.21 Stage-D API Probes (Pre-Stage Only)")]
+        [SerializeField] private float _apiProbeLogIntervalSeconds = 2.0f;
 
         private const int RttRingCapacity = 5;
         private int[] _rttRing = new int[RttRingCapacity];
@@ -56,6 +60,15 @@ namespace AppleteaSystems.StageSyncSystem
         private float _resumeStartRt = 0f;
         private float _resumeStartVideoT = 0f;
         private float _lastResumeLagMs = -1f;
+
+        private float _networkSettledSec = -1f;
+        private int _cloggedFrameCount = 0;
+        private float _lastApiProbeLogRt = -10f;
+        private float _latestSimDelayMs = -1f;
+        private float _latestFinalDelayMs = -1f;
+        private float _latestGroupDelayMs = -1f;
+        private float _latestRecvIntervalMs = -1f;
+        private float _latestUpdateIntervalMs = -1f;
 
         void Start()
         {
@@ -155,6 +168,45 @@ namespace AppleteaSystems.StageSyncSystem
             int rawRtt = Stats.RoundTripTime;
             float rttVar = Stats.RoundTripVariance;
 
+            if (_networkSettledSec < 0f && Networking.IsNetworkSettled)
+            {
+                _networkSettledSec = nowRt - _joinRealtime;
+            }
+            if (Networking.IsClogged)
+            {
+                _cloggedFrameCount++;
+            }
+
+            if (nowRt - _lastApiProbeLogRt >= _apiProbeLogIntervalSeconds)
+            {
+                _lastApiProbeLogRt = nowRt;
+                VRCPlayerApi target = FindProbeTargetPlayer();
+                int targetPid = -1;
+                if (Utilities.IsValid(target))
+                {
+                    targetPid = target.playerId;
+                    _latestSimDelayMs = (nowRt - Networking.SimulationTime(target)) * 1000f;
+                    _latestFinalDelayMs = Stats.FinalDelay(target) * 1000f;
+                    _latestGroupDelayMs = Stats.GroupDelay(target) * 1000f;
+                    _latestRecvIntervalMs = Stats.ReceiveInterval(target) * 1000f;
+                    _latestUpdateIntervalMs = Stats.UpdateInterval(target) * 1000f;
+                }
+                else
+                {
+                    _latestSimDelayMs = -1f;
+                    _latestFinalDelayMs = -1f;
+                    _latestGroupDelayMs = -1f;
+                    _latestRecvIntervalMs = -1f;
+                    _latestUpdateIntervalMs = -1f;
+                }
+                Debug.Log(
+                    $"[SSS-RttShadow] Ev=ApiProbe TargetPid={targetPid} Settled={Networking.IsNetworkSettled} SettledSec={_networkSettledSec:F2} " +
+                    $"Clogged={Networking.IsClogged} CloggedFrames={_cloggedFrameCount} HitchesPerTick={Stats.HitchesPerNetworkTick:F3} ThroughputPct={Stats.ThroughputPercentage:F1} " +
+                    $"SimDelayMs={_latestSimDelayMs:F1} FinalDelayMs={_latestFinalDelayMs:F1} GroupDelayMs={_latestGroupDelayMs:F1} " +
+                    $"RecvIntMs={_latestRecvIntervalMs:F1} UpdIntMs={_latestUpdateIntervalMs:F1} RawRtt={rawRtt} RttVar={rttVar:F2}"
+                );
+            }
+
             bool rttChanged = (rawRtt != _lastObservedRawRtt);
             if (rttChanged)
             {
@@ -211,7 +263,7 @@ namespace AppleteaSystems.StageSyncSystem
                 float medRtt = ComputeMedianIntBufferPure(_rttRing, _rttRingCount);
                 float rttHalf = medRtt > 0f ? medRtt * 0.5f : 0f;
                 float legacyDelayMs = _sssCore.NetworkDelay * 1000f;
-                Debug.Log($"[SSS-RttShadow] Ev=Warmup ElapsedSec={elapsed:F2} RawRtt={rawRtt} RttVar={rttVar:F2} ShadowMedRttMs={medRtt:F1} ShadowRttHalfMs={rttHalf:F1} LegacyDelayMs={legacyDelayMs:F1} DeltaLegacyMinusRttHalfMs={legacyDelayMs - rttHalf:F1} ValidSamples={_rttRingCount} GuardFallback={_shadowFallbackActive} GuardFailCount={_consecutiveFailCount}");
+                Debug.Log($"[SSS-RttShadow] Ev=Warmup ElapsedSec={elapsed:F2} RawRtt={rawRtt} RttVar={rttVar:F2} ShadowMedRttMs={medRtt:F1} ShadowRttHalfMs={rttHalf:F1} LegacyDelayMs={legacyDelayMs:F1} DeltaLegacyMinusRttHalfMs={legacyDelayMs - rttHalf:F1} ValidSamples={_rttRingCount} GuardFallback={_shadowFallbackActive} GuardFailCount={_consecutiveFailCount} Settled={Networking.IsNetworkSettled} Clogged={Networking.IsClogged}");
             }
         }
 
@@ -231,8 +283,40 @@ namespace AppleteaSystems.StageSyncSystem
                 $"LegacyDelayMs={legacyDelayMs:F1} LegacyOffsetMs={legacyOffsetMs:F1} DeltaLegacyMinusRttHalfMs={legacyDelayMs - rttHalf:F1} " +
                 $"ResumeLagMs={_lastResumeLagMs:F1} VerifySeekDiffMs={_sssCore.LastVerifySeekDiffMs:F1} VerifySeekDidSeek={_sssCore.LastVerifySeekDidSeek} " +
                 $"oRepMs={_sssCore.StageRepPerformerOffsetMs} WaitMs={_sssCore.LastStaggeredWaitMs} SeekJoin={_sssCore.LastStartWasSeekJoin} " +
-                $"RttChangeMedMs={chgMedMs:F1} RttChangeCount={_changeIntervalCount} ConvergeSec={_shadowConvergeSec:F2} GuardAnom={_totalGuardAnomalies}"
+                $"RttChangeMedMs={chgMedMs:F1} RttChangeCount={_changeIntervalCount} ConvergeSec={_shadowConvergeSec:F2} GuardAnom={_totalGuardAnomalies} " +
+                $"SettledSec={_networkSettledSec:F2} CloggedFrames={_cloggedFrameCount} GroupDelayMs={_latestGroupDelayMs:F1} RecvIntMs={_latestRecvIntervalMs:F1} UpdIntMs={_latestUpdateIntervalMs:F1} HitchesPerTick={Stats.HitchesPerNetworkTick:F3} ThroughputPct={Stats.ThroughputPercentage:F1}"
             );
+        }
+
+        private VRCPlayerApi FindProbeTargetPlayer()
+        {
+            VRCPlayerApi localPlayer = Networking.LocalPlayer;
+            int localId = Utilities.IsValid(localPlayer) ? localPlayer.playerId : -1;
+
+            DataList perfList = _sssCore.PerformerPlayerIds;
+            if (perfList != null)
+            {
+                for (int i = 0; i < perfList.Count; i++)
+                {
+                    int pid = perfList[i].Int;
+                    if (pid == localId) continue;
+                    VRCPlayerApi p = VRCPlayerApi.GetPlayerById(pid);
+                    if (Utilities.IsValid(p)) return p;
+                }
+            }
+
+            int count = VRCPlayerApi.GetPlayerCount();
+            if (count <= 1) return null;
+            VRCPlayerApi[] players = new VRCPlayerApi[count];
+            VRCPlayerApi.GetPlayers(players);
+            for (int i = 0; i < players.Length; i++)
+            {
+                if (Utilities.IsValid(players[i]) && players[i].playerId != localId)
+                {
+                    return players[i];
+                }
+            }
+            return null;
         }
     }
 }

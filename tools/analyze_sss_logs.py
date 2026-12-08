@@ -53,6 +53,7 @@ def analyze_log(log_path: Path) -> str:
     shadow_starts = []
     shadow_ends = []
     guards = []
+    api_probes = []
     staggered_starts = []
     verify_seeks = []
     verify_summaries = []
@@ -71,6 +72,8 @@ def analyze_log(log_path: Path) -> str:
                 shadow_ends.append((ln, kv))
             elif ev == "GuardTriggered":
                 guards.append((ln, kv))
+            elif ev == "ApiProbe":
+                api_probes.append((ln, kv))
         elif "[SSS-Start]" in line:
             staggered_starts.append((ln, parse_kv_pairs(line)))
         elif "[SSS-VerifySeek]" in line:
@@ -147,6 +150,36 @@ def analyze_log(log_path: Path) -> str:
                 f"ZeroPingPass=`{kv.get('ZeroPingPass', '?')}` PostRecalcPass=`{kv.get('PostRecalcPass', '?')}` "
                 f"SteadyFps=`{kv.get('SteadyFps', '?')}` PlayStartMax=`{kv.get('PlayStartMax', '?')}ms`"
             )
+    md.append("")
+
+    md.append("## 5. No.21 段階 D 相乗りプローブ (`Ev=ApiProbe`)")
+    if not api_probes:
+        md.append("- `Ev=ApiProbe` なし")
+    else:
+        settled_secs = [float(kv["SettledSec"]) for _, kv in api_probes if "SettledSec" in kv and float(kv["SettledSec"]) >= 0.0]
+        clogged_cnt = sum(1 for _, kv in api_probes if kv.get("Clogged") == "True")
+        g_delays = [float(kv["GroupDelayMs"]) for _, kv in api_probes if "GroupDelayMs" in kv and float(kv["GroupDelayMs"]) >= 0.0]
+        f_delays = [float(kv["FinalDelayMs"]) for _, kv in api_probes if "FinalDelayMs" in kv and float(kv["FinalDelayMs"]) >= 0.0]
+        gf_diffs = [
+            float(kv["GroupDelayMs"]) - float(kv["FinalDelayMs"])
+            for _, kv in api_probes
+            if "GroupDelayMs" in kv and "FinalDelayMs" in kv and float(kv["GroupDelayMs"]) >= 0.0 and float(kv["FinalDelayMs"]) >= 0.0
+        ]
+        recvs = [float(kv["RecvIntMs"]) for _, kv in api_probes if "RecvIntMs" in kv and float(kv["RecvIntMs"]) >= 0.0]
+        upds = [float(kv["UpdIntMs"]) for _, kv in api_probes if "UpdIntMs" in kv and float(kv["UpdIntMs"]) >= 0.0]
+        hitches = [float(kv["HitchesPerTick"]) for _, kv in api_probes if "HitchesPerTick" in kv]
+        tpcts = [float(kv["ThroughputPct"]) for _, kv in api_probes if "ThroughputPct" in kv]
+
+        md.append(f"- **サンプル数**: {len(api_probes)} 件 (`Clogged=True`: {clogged_cnt} 件)")
+        if settled_secs:
+            md.append(f"- **`Networking.IsNetworkSettled` 到達時刻 (`SettledSec`)**: {fmt_stats(settled_secs, unit='s')}")
+        md.append(f"- **`Stats.GroupDelay`**: {fmt_stats(g_delays)}")
+        md.append(f"- **`Stats.FinalDelay`**: {fmt_stats(f_delays)}")
+        md.append(f"- **`GroupDelay - FinalDelay`**: {fmt_stats(gf_diffs)}")
+        md.append(f"- **`Stats.ReceiveInterval`**: {fmt_stats(recvs)}")
+        md.append(f"- **`Stats.UpdateInterval`**: {fmt_stats(upds)}")
+        md.append(f"- **`Stats.HitchesPerNetworkTick`**: {fmt_stats(hitches, unit='')}")
+        md.append(f"- **`Stats.ThroughputPercentage`**: {fmt_stats(tpcts, unit='%')}")
     md.append("")
     return "\n".join(md)
 
