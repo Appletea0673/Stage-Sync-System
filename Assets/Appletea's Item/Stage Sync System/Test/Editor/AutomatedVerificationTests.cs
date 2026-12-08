@@ -363,6 +363,19 @@ namespace AppleteaSystems.StageSyncSystem
                 testCore.SetDesignatedHost(-1);
                 Check("Host Offload: SetDesignatedHost(-1) resets DesignatedHostPlayerId", testCore.DesignatedHostPlayerId == -1);
 
+                // Population Correction checks
+                float[] popBuf = new float[] { 310f, 315f, 312f, 318f, 315f, 314f, 316f, 313f, 317f };
+                testCore.ComputeMedianAndIqrFromFloatBufferPure(popBuf, popBuf.Length, out float popMed, out float popIqr);
+                Check("PopCorr: ComputeMedianAndIqrFromFloatBufferPure median == 315", Mathf.Approximately(popMed, 315f));
+                Check("PopCorr: ComputeMedianAndIqrFromFloatBufferPure iqr == 4", Mathf.Approximately(popIqr, 4f));
+                Check("PopCorr: playerCount < minPlayers (2P) returns 0", Mathf.Approximately(testCore.ComputePopulationCorrectionMsPure(2, 6, 9, 5, 331f, 2f, 210f, 25f, 0.5f, 40f, 65f), 0f));
+                Check("PopCorr: sampleCount < minSamples returns 0", Mathf.Approximately(testCore.ComputePopulationCorrectionMsPure(15, 6, 3, 5, 315f, 4f, 210f, 25f, 0.5f, 40f, 65f), 0f));
+                Check("PopCorr: baseline 210ms returns 0", Mathf.Approximately(testCore.ComputePopulationCorrectionMsPure(15, 6, 9, 5, 210f, 2f, 210f, 25f, 0.5f, 40f, 65f), 0f));
+                Check("PopCorr: within deadband 230ms returns 0", Mathf.Approximately(testCore.ComputePopulationCorrectionMsPure(15, 6, 9, 5, 230f, 2f, 210f, 25f, 0.5f, 40f, 65f), 0f));
+                Check("PopCorr: 15P crowd 315ms IQR=4ms returns 36ms", Mathf.Approximately(testCore.ComputePopulationCorrectionMsPure(15, 6, 9, 5, 315f, 4f, 210f, 25f, 0.5f, 40f, 65f), 36f));
+                Check("PopCorr: high spread IQR=45ms returns 0", Mathf.Approximately(testCore.ComputePopulationCorrectionMsPure(15, 6, 9, 5, 315f, 45f, 210f, 25f, 0.5f, 40f, 65f), 0f));
+                Check("PopCorr: cap enforcement 600ms returns 65ms", Mathf.Approximately(testCore.ComputePopulationCorrectionMsPure(15, 6, 9, 5, 600f, 0f, 210f, 25f, 0.5f, 40f, 65f), 65f));
+
                 SSSUIController testUi = hostTestGo.AddComponent<SSSUIController>();
                 testUi.RefreshBeaconAssignmentUI();
                 Check("Host Offload: RefreshBeaconAssignmentUI() safe without wired refs", true);

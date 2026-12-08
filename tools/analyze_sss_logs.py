@@ -82,6 +82,7 @@ def analyze_lines(lines: List[str], source_name: str) -> str:
     staggered_starts = []
     verify_seeks = []
     verify_summaries = []
+    pop_corrs = []
     in_stage = False
     mid_stage_shadow_logs = 0
 
@@ -114,6 +115,8 @@ def analyze_lines(lines: List[str], source_name: str) -> str:
             verify_seeks.append((ln, parse_kv_pairs(line)))
         elif "[SSS-Delay]" in line and "Ev=VerifySummary" in line:
             verify_summaries.append((ln, parse_kv_pairs(line)))
+        elif "[SSS-PopCorr]" in line:
+            pop_corrs.append((ln, parse_kv_pairs(line)))
 
     md = []
     md.append("# SSS Phase 0 / Phase 1 ログ解析レポート")
@@ -213,6 +216,19 @@ def analyze_lines(lines: List[str], source_name: str) -> str:
         md.append(f"- **`Stats.HitchesPerNetworkTick`**: {fmt_stats(hitches, unit='')}")
         md.append(f"- **`Stats.ThroughputPercentage`**: {fmt_stats(tpcts, unit='%')}")
     md.append("")
+    md.append("## 6. Phase 3: 人数補正 (`[SSS-PopCorr]`)")
+    if not pop_corrs:
+        md.append("- `[SSS-PopCorr]` なし")
+    else:
+        for ln, kv in pop_corrs:
+            md.append(
+                f"- L{ln}: Session=`{kv.get('Session', '?')}` Role=`{kv.get('Role', '?')}` "
+                f"Enabled=`{kv.get('Enabled', '?')}` Applied=`{kv.get('AppliedMs', '?')}ms` "
+                f"Est=`{kv.get('EstMs', '?')}ms` Players=`{kv.get('Players', '?')}` "
+                f"GroupDelayMed=`{kv.get('GroupDelayMedMs', '?')}ms` IQR=`{kv.get('GroupDelayIqrMs', '?')}ms` "
+                f"UpdInt=`{kv.get('UpdIntMs', '?')}ms` RecvInt=`{kv.get('RecvIntMs', '?')}ms`"
+            )
+    md.append("")
     return "\n".join(md)
 
 
@@ -231,6 +247,7 @@ def run_self_test() -> int:
         "[SSS-VerifySeek] Session=1 Role=Aud DiffMs=-12.5 DidSeek=False VideoT=1738 TargetT=1750 FrameMs=16.7",
         "[SSS-RttShadow] Ev=StageEnd Role=Aud ShadowMedRttMs=25.0 ShadowRttHalfMs=12.5 ShadowOffsetMs=0.0 ShadowFallback=False LegacyDelayMs=30.0 LegacyOffsetMs=0.0 DeltaLegacyMinusRttHalfMs=17.5 ResumeLagMs=33.3 ConvergeSec=2.10",
         "[SSS-Delay] T=12345 Me=1 Role=Aud Ev=VerifySummary ZeroPingPass=True PostRecalcPass=True Players=3 Performers=1 LoadSec=2.10 LoadingAvg=16.7 LoadingMax=22.0 PlayStartMax=18.5 SteadyFps=60.0 SteadyMax=17.2",
+        "[SSS-PopCorr] Session=1 Role=Aud Enabled=True AppliedMs=36.0 EstMs=36.0 Players=15 Samples=9 GroupDelayMedMs=315.0 GroupDelayIqrMs=4.0 UpdIntMs=70.0 RecvIntMs=110.0",
     ]
     report = analyze_lines(synthetic_lines, "synthetic_self_test.txt")
     checks = [
@@ -242,6 +259,7 @@ def run_self_test() -> int:
         ("Zero mid-stage shadow logs", "上演中 `[SSS-RttShadow]` ログ数 (0 件必須)**: 0 件" in report),
         ("VerifySummary parsed", "ZeroPingPass=`True`" in report),
         ("ApiProbe parsed", "サンプル数**: 1 件 (`Clogged=True`: 0 件)" in report),
+        ("PopCorr parsed", "Applied=`36.0ms`" in report and "GroupDelayMed=`315.0ms`" in report),
     ]
     failed = [name for name, ok in checks if not ok]
     if failed:

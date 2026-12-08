@@ -362,6 +362,50 @@ namespace AppleteaSystems.StageSyncSystem
                     errorThresholdProp.floatValue = Mathf.Clamp(errorThresholdProp.floatValue, 0f, 100f);
                 }
 
+                EditorGUILayout.Space(4f);
+                EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+                EditorGUILayout.LabelField(isJapanese ? "人数補正 (実験的 / Phase 3)" : "Population Correction (Experimental)", EditorStyles.miniBoldLabel);
+                SerializedProperty popEnableProp = SSS_Core.FindProperty("_enablePopulationCorrection");
+                SerializedProperty popMinPlayersProp = SSS_Core.FindProperty("_populationMinPlayers");
+                SerializedProperty popBaseGdProp = SSS_Core.FindProperty("_populationBaseGroupDelayMs");
+                SerializedProperty popDeadbandProp = SSS_Core.FindProperty("_populationDeadbandMs");
+                SerializedProperty popGainProp = SSS_Core.FindProperty("_populationGain");
+                SerializedProperty popSpreadMaxProp = SSS_Core.FindProperty("_populationSpreadMaxMs");
+                SerializedProperty popMaxCapProp = SSS_Core.FindProperty("_populationMaxCapMs");
+
+                if (popEnableProp != null) EditorGUILayout.PropertyField(popEnableProp, new GUIContent(isJapanese ? "人数補正を有効化 (実験的)" : "Enable Population Correction"));
+                if (popMinPlayersProp != null)
+                {
+                    EditorGUILayout.PropertyField(popMinPlayersProp, new GUIContent(isJapanese ? "最小適用人数" : "Min Players"));
+                    popMinPlayersProp.intValue = Mathf.Clamp(popMinPlayersProp.intValue, 2, 80);
+                }
+                if (popBaseGdProp != null)
+                {
+                    EditorGUILayout.PropertyField(popBaseGdProp, new GUIContent(isJapanese ? "基準 GroupDelay (ms)" : "Base GroupDelay (ms)"));
+                    popBaseGdProp.floatValue = Mathf.Clamp(popBaseGdProp.floatValue, 50f, 500f);
+                }
+                if (popDeadbandProp != null)
+                {
+                    EditorGUILayout.PropertyField(popDeadbandProp, new GUIContent(isJapanese ? "不感帯 (ms)" : "Deadband (ms)"));
+                    popDeadbandProp.floatValue = Mathf.Clamp(popDeadbandProp.floatValue, 0f, 150f);
+                }
+                if (popGainProp != null)
+                {
+                    EditorGUILayout.PropertyField(popGainProp, new GUIContent(isJapanese ? "補正ゲイン" : "Correction Gain"));
+                    popGainProp.floatValue = Mathf.Clamp(popGainProp.floatValue, 0f, 1f);
+                }
+                if (popSpreadMaxProp != null)
+                {
+                    EditorGUILayout.PropertyField(popSpreadMaxProp, new GUIContent(isJapanese ? "IQR 減衰上限 (ms)" : "Spread Max IQR (ms)"));
+                    popSpreadMaxProp.floatValue = Mathf.Clamp(popSpreadMaxProp.floatValue, 5f, 200f);
+                }
+                if (popMaxCapProp != null)
+                {
+                    EditorGUILayout.PropertyField(popMaxCapProp, new GUIContent(isJapanese ? "最大補正上限 (ms)" : "Max Cap (ms)"));
+                    popMaxCapProp.floatValue = Mathf.Clamp(popMaxCapProp.floatValue, 0f, 120f);
+                }
+                EditorGUILayout.EndVertical();
+
                 EditorGUILayout.Space(2f);
                 EditorGUILayout.BeginHorizontal();
                 GUILayout.FlexibleSpace();
@@ -374,6 +418,13 @@ namespace AppleteaSystems.StageSyncSystem
                     if (syncAccuracyProp != null) syncAccuracyProp.floatValue = 0.04f;
                     if (readyTimeoutProp != null) readyTimeoutProp.floatValue = 25.0f;
                     if (errorThresholdProp != null) errorThresholdProp.floatValue = 50.0f;
+                    if (popEnableProp != null) popEnableProp.boolValue = false;
+                    if (popMinPlayersProp != null) popMinPlayersProp.intValue = 6;
+                    if (popBaseGdProp != null) popBaseGdProp.floatValue = 210f;
+                    if (popDeadbandProp != null) popDeadbandProp.floatValue = 25f;
+                    if (popGainProp != null) popGainProp.floatValue = 0.5f;
+                    if (popSpreadMaxProp != null) popSpreadMaxProp.floatValue = 40f;
+                    if (popMaxCapProp != null) popMaxCapProp.floatValue = 65f;
                 }
                 EditorGUILayout.EndHorizontal();
                 EditorGUI.indentLevel--;
