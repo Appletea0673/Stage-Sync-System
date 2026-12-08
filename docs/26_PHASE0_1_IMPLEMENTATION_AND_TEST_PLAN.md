@@ -71,6 +71,16 @@
 
 ## 4. 次回テスト手順書（Phase 0 最小計測 ＋ Phase 1 少人数テスト 1 回目）
 
+### テスト条件マトリクス（実施順・リージョン・ログ分割）
+> **ログ分割ルール**: `analyze_sss_logs.py` は 1 ログファイル単位で集計するため、**リージョン（`jp` と `eu`）を切り替えるタイミングでのみ VRChat を再起動** し、2 本のログに分けること（同一リージョン内の連続テストは再起動不要）。
+
+| 実施順 | テスト | リージョン | 人数 / 役割 | 録画 | VRChat 再起動・ログ分割 | 主な確認項目 |
+| :---: | :--- | :---: | :--- | :---: | :--- | :--- |
+| 1 | **テスト 0**（ウォームアップ & Resume） | `jp` | 1P〜2P（演者 1） | 任意 | **Session A 開始** | 15 秒静止で `Ev=Warmup`/`RttChange`、1 回再生で `ResumeLagMs` |
+| 2 | **テスト 1**（少人数 Low-Ping） | `jp` | 3P（演者 1＋観客 2） | **あり** | Session A 継続（再起動不要） | 演者ノータイム開始、観客 `waitMs` 順次開始（`[SSS-Start]`） |
+| 3 | **テスト 3**（上演中途中参加） | `jp` | 3P（演者 1＋観客 1→途中参加 1） | 任意 | Session A 継続（再起動不要） | 途中参加 `Mode=SeekJoin`、`ZeroPlaybackPing: PASS` |
+| 4 | **テスト 2**（少人数 High-Ping） | `eu` | 3P（演者 1＋観客 2） | **あり** | **Session B（ここで 1 回再起動）** | `-140ms` 級環境で `+105.1ms` バグ非再現（`SeekErr < 30ms`） |
+
 ### 4.1 事前準備（Unity Editor）
 1. `powershell -ExecutionPolicy Bypass -File tools\verify_unity_compile.ps1` が終了コード `0` で通ることを確認する。
 2. Unity メニュー `Tools > Stage Sync System > Test > Run Automated Verification Tests` を実行し、新規追加テスト（No.23 / No.22 / No.21）を含む全件が PASS することを確認する。
@@ -86,7 +96,7 @@
    * `--self-test` が `[PASS]` となり、引数なし実行で最新 `output_log_*.txt` が自動検出されることを確認する。
 6. テスト動画（`sss_sync_test_60fps_allintra.mp4`）を使用し、OBS（1920×1080・60fps CFR・カメラ固定）で録画準備を行う。
 
-### 4.2 テスト 0：入室ウォームアップ ＆ Resume ラグ計測（1P/2P・約 1 分）
+### 4.2 テスト 0：入室ウォームアップ ＆ Resume ラグ計測（`region(jp)`・1P/2P・約 1 分）
 1. ワールドへ入室し、**15 秒間操作せず待機** する（`Ev=Warmup` と `Ev=RttChange` を収集）。
 2. 演者エリアに入り、テスト動画を 1 回再生（30 秒）→ 停止する（`ResumeLagMs` を収集）。
 
@@ -100,14 +110,18 @@
 2. テスト動画を 1 回再生（30 秒・録画あり）。
 3. **最重要確認ポイント**：観客オフセットが `-140 ms` 級になる環境で、HUD の `SeekErr` が **`+105.1 ms`（動画先行バグ）にならないこと**（`VerifyPostStartVideoSync` により `< 15〜30 ms` に収まること）。
 
-### 4.5 テスト 3：上演中途中参加（3P）
+### 4.5 テスト 3：上演中途中参加（`region(jp)`・3P）
 1. 演者 1 名＋観客 1 名で再生を開始し、再生開始 5〜10 秒後に 3 人目が途中参加する。
 2. 確認ポイント：`ZeroPlaybackPing: PASS (rpcCount=0)` が維持され、途中参加者がシーク合流（`Mode=SeekJoin`）で同期すること。
 
 ### 4.6 ログ解析・判定手順
-テスト終了後、以下を実行する（引数省略時は最新の `output_log_*.txt` を自動検出。個別指定したい場合は第 1 引数にパスを渡す）：
+テスト終了後、Session A（`jp`）と Session B（`eu`）のそれぞれについて解析を実行する（引数省略時は最新の `output_log_*.txt` を自動検出。`jp` 側の過去ログを指定する場合は第 1 引数にパスを渡す）：
 ```powershell
-python tools\analyze_sss_logs.py --out docs\phase0_1_log_report.md
+# Session B（直近の eu ログ）を自動検出して解析
+python tools\analyze_sss_logs.py --out docs\phase0_1_log_report_eu.md
+
+# Session A（jp ログ）をパス指定して解析
+python tools\analyze_sss_logs.py "<path-to-jp-output_log.txt>" --out docs\phase0_1_log_report_jp.md
 ```
 - **Phase 2 移行ゲート（合格条件）**:
   1. **No.23 リグレッション**: Test 2（`eu`）で `+105.1 ms` 動画先行バグが非再現、正常系で検証シークが過剰発火しない、途中参加で `ZeroPlaybackPing: PASS`。

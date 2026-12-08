@@ -39,3 +39,4 @@
 - Whenever the user requests a report, ALWAYS write it as a Markdown file in `docs/`.
 - Follow the `NN_UPPER_SNAKE_CASE.md` naming convention for new documents in `docs/` (matching `00_MANUAL_TEST_CHECKLIST_TEMPLATE.md` and `05_YAMAPLAYER_BUG_FIX.md`), incrementing the 2-digit prefix sequentially.
 - All manual test checklists MUST follow `docs/00_MANUAL_TEST_CHECKLIST_TEMPLATE.md`.
+- Every test plan and manual test checklist MUST include a **Test Conditions Matrix** explicitly specifying region, player count/roles, recording requirement, and VRChat restart / log-splitting policy.
