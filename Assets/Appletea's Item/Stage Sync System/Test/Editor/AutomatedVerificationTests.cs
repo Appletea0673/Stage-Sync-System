@@ -103,14 +103,12 @@ namespace AppleteaSystems.StageSyncSystem
             }
             Check("Editor Guard: BuildPipeline.isBuildingPlayer present", editorSource.Contains("BuildPipeline.isBuildingPlayer"));
 
-            // 4. 演者強制終了・ビーコン除外・トリガー状態判定・純粋数学ユニットテスト
+            // 4. 演者強制終了・トリガー状態判定・純粋数学ユニットテスト
             BindingFlags staticFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
             Check("Performer Stop: SSSPerformerUIController.OnUnlockEmergencyStopToggleChanged exists",
                 typeof(SSSPerformerUIController).GetMethod("OnUnlockEmergencyStopToggleChanged", flags) != null);
             Check("Performer Stop: SSSPerformerUIController.OnEmergencyStopClicked exists",
                 typeof(SSSPerformerUIController).GetMethod("OnEmergencyStopClicked", flags) != null);
-            Check("Beacon Exclusion: SSSCore.ResolveBeaconIndexPure exists",
-                coreType.GetMethod("ResolveBeaconIndexPure", flags) != null);
 
             GameObject tempPerfGO = new GameObject("TempTest_SSSPerformerUI");
             try
@@ -139,38 +137,15 @@ namespace AppleteaSystems.StageSyncSystem
             try
             {
                 SSSCore tempCore = tempCoreGO.AddComponent<SSSCore>();
-                int[] players4 = { 1, 2, 3, 4 };
-                int[] perf2 = { 2 };
-                Check("Beacon Pure: Slot0=2 => P2 gets 0", tempCore.ResolveBeaconIndexPure(2, players4, perf2, 2, -1, -1) == 0);
-                Check("Beacon Pure: Slot0=2 => P1 gets 1", tempCore.ResolveBeaconIndexPure(1, players4, perf2, 2, -1, -1) == 1);
-                Check("Beacon Pure: Slot0=1 => P2 (Performer) excluded", tempCore.ResolveBeaconIndexPure(2, players4, perf2, 1, -1, -1) == 3);
-                Check("Beacon Pure: Slot0=1 => P3 gets 1", tempCore.ResolveBeaconIndexPure(3, players4, perf2, 1, -1, -1) == 1);
-                Check("Beacon Pure Offload: Off-stage P4 assigned Slot0 => P4=0, P2(Perf)=3, P1=1, P3=2",
-                    tempCore.ResolveBeaconIndexPure(4, players4, perf2, 4, -1, -1) == 0 &&
-                    tempCore.ResolveBeaconIndexPure(2, players4, perf2, 4, -1, -1) == 3 &&
-                    tempCore.ResolveBeaconIndexPure(1, players4, perf2, 4, -1, -1) == 1 &&
-                    tempCore.ResolveBeaconIndexPure(3, players4, perf2, 4, -1, -1) == 2);
-                Check("Beacon Pure Offload: All 3 slots off-stage (4,3,1) => P2(Perf)=3",
-                    tempCore.ResolveBeaconIndexPure(2, players4, perf2, 4, 3, 1) == 3);
-
                 Check("Latency Pure Math: ComputeMedianFromBuffer odd", Mathf.Approximately(tempCore.ComputeMedianFromBuffer(new int[] { 30, 10, 20 }, 3), 20f));
                 Check("Latency Pure Math: ComputeMedianFromBuffer even", Mathf.Approximately(tempCore.ComputeMedianFromBuffer(new int[] { 40, 10, 30, 20 }, 4), 25f));
                 Check("Latency Pure Math: ComputeMedianFromBuffer empty", Mathf.Approximately(tempCore.ComputeMedianFromBuffer(new int[0], 0), -1f));
 
-                // 4a-2. 遅延最適化システム（ラップアラウンド・IQR・信頼度・デフォルトShadowモード）
+                // 4a-2. ラップアラウンド時刻差分
                 Check("DelayOpt Math: ComputeServerDeltaMs normal", tempCore.ComputeServerDeltaMs(1500, 1000) == 500);
                 Check("DelayOpt Math: ComputeServerDeltaMs negative", tempCore.ComputeServerDeltaMs(1000, 1500) == -500);
                 Check("DelayOpt Math: ComputeServerDeltaMs wraparound +100", tempCore.ComputeServerDeltaMs(int.MinValue + 52, int.MaxValue - 47) == 100);
                 Check("DelayOpt Math: ComputeServerDeltaMs wraparound -100", tempCore.ComputeServerDeltaMs(int.MaxValue - 47, int.MinValue + 52) == -100);
-                Check("DelayOpt Math: ComputeIQRFromBuffer empty == 0", Mathf.Approximately(tempCore.ComputeIQRFromBuffer(new int[0], 0), 0f));
-                Check("DelayOpt Math: ComputeIQRFromBuffer single == 0", Mathf.Approximately(tempCore.ComputeIQRFromBuffer(new int[] { 42 }, 1), 0f));
-                Check("DelayOpt Math: ComputeIQRFromBuffer {10,20,30,40} == 20", Mathf.Approximately(tempCore.ComputeIQRFromBuffer(new int[] { 10, 20, 30, 40 }, 4), 20f));
-                Check("DelayOpt Math: ComputeIQRFromBuffer {5,10,15,20,25} == 15", Mathf.Approximately(tempCore.ComputeIQRFromBuffer(new int[] { 5, 10, 15, 20, 25 }, 5), 15f));
-                Check("DelayOpt Confidence: pass", tempCore.EvaluateMethodAConfidencePure(3, 3, 20f, 5000));
-                Check("DelayOpt Confidence: low samples fail", !tempCore.EvaluateMethodAConfidencePure(3, 2, 20f, 5000));
-                Check("DelayOpt Confidence: high IQR fail", !tempCore.EvaluateMethodAConfidencePure(3, 3, 80f, 5000));
-                Check("DelayOpt Confidence: stale age fail", !tempCore.EvaluateMethodAConfidencePure(3, 3, 20f, 70000));
-                Check("DelayOpt Default: DelayEstimatorMode == 0 (Shadow)", tempCore.DelayEstimatorMode == 0);
             }
             finally
             {
@@ -189,9 +164,6 @@ namespace AppleteaSystems.StageSyncSystem
             string runtimeSuiteSource = File.Exists(runtimeSuitePath) ? File.ReadAllText(runtimeSuitePath) : string.Empty;
             Check("Runtime Suite: SSSRuntimeVerificationSuite logs [SSS-RT] Ready in Start()",
                 runtimeSuiteSource.Contains("Debug.Log(\"[SSS-RT] Ready (Waiting for stage load...)\");"));
-            Check("Beacon Offload: SSSCore.LocalBeaconPingSentCount and LocalBeaconRelaySentCount exist",
-                coreType.GetProperty("LocalBeaconPingSentCount", flags) != null &&
-                coreType.GetProperty("LocalBeaconRelaySentCount", flags) != null);
             Check("Runtime Suite: SSSRuntimeVerificationSuite checks ZeroPlaybackPing and PostStageRecalc",
                 runtimeSuiteSource.Contains("ZeroPlaybackPing") && runtimeSuiteSource.Contains("PostStageRecalc"));
             Check("Crowd Load: SSSRuntimeVerificationSuite logs SteadyFps, LoadSec, Players",
@@ -226,9 +198,7 @@ namespace AppleteaSystems.StageSyncSystem
                 uiType.GetMethod("OnUrlOverrideCloseClicked", flags) != null);
             Check("URL Override UI: SSSUIController displays active custom URL in InputField",
                 uiSource.Contains("GetEffectiveVideoUrl(_urlOverrideTargetIndex)"));
-            Check("Beacon Assignment UI: SSSUIController.OnDelayCalculationTabChanged exists",
-                uiType.GetMethod("OnDelayCalculationTabChanged", flags) != null);
-            Check("Beacon Assignment UI: HierarchyFindUtility.FindDescendantByName exists",
+            Check("HierarchyFindUtility: FindDescendantByName exists",
                 typeof(HierarchyFindUtility).GetMethod("FindDescendantByName", staticFlags) != null);
 
             // 5. 双方向クロックスキュー相殺 & 三角測量数学テスト
@@ -250,8 +220,6 @@ namespace AppleteaSystems.StageSyncSystem
                     SerializedObject uiSO = new SerializedObject(ui);
                     Check("Scene UI Wiring: _playButton assigned", uiSO.FindProperty("_playButton")?.objectReferenceValue != null);
                     Check("Scene UI Wiring: _stopButton assigned", uiSO.FindProperty("_stopButton")?.objectReferenceValue != null);
-                    SerializedProperty slotsProp = uiSO.FindProperty("_beaconSlotButtons");
-                    Check("Scene UI Wiring: _beaconSlotButtons size == 3", slotsProp != null && slotsProp.arraySize == 3);
                 }
             }
 
@@ -259,10 +227,14 @@ namespace AppleteaSystems.StageSyncSystem
                 coreType.GetProperty("EnableStructuredLog", flags) != null);
             Check("DelayOpt Contract: SSSCore uses NetworkCalling.CallingPlayer",
                 !string.IsNullOrEmpty(coreSource) && coreSource.Contains("NetworkCalling.CallingPlayer"));
-            Check("DelayOpt Contract: SSSCore cleans up player dictionaries on leave",
-                !string.IsNullOrEmpty(coreSource) && coreSource.Contains("RemovePlayerFromDelayDictionaries"));
             Check("DelayOpt Contract: SSSCore uses wraparound-safe ComputeServerDeltaMs",
                 !string.IsNullOrEmpty(coreSource) && coreSource.Contains("ComputeServerDeltaMs"));
+            Check("Step 2B Removal: Legacy triangulation & Beacon methods removed from SSSCore",
+                coreType.GetMethod("NetReceiveLatencyPing", flags) == null &&
+                coreType.GetMethod("NetReceiveLatencyRecord", flags) == null &&
+                coreType.GetMethod("SetDesignatedBeacons", flags) == null &&
+                coreType.GetMethod("ResolveBeaconIndexPure", flags) == null &&
+                coreType.GetMethod("GetServerDelaySeconds", flags) == null);
 
             string monitorPath = Path.GetFullPath("Assets/Appletea's Item/Stage Sync System/Test/Runtime/SSSDelayDebugMonitor.cs");
             string monitorSource = File.Exists(monitorPath) ? File.ReadAllText(monitorPath) : string.Empty;
@@ -366,8 +338,6 @@ namespace AppleteaSystems.StageSyncSystem
                 if (prefabUI != null)
                 {
                     SerializedObject puiSO = new SerializedObject(prefabUI);
-                    SerializedProperty pSlots = puiSO.FindProperty("_beaconSlotButtons");
-                    Check("Serialization Snapshot: Prefab _beaconSlotButtons size == 3", pSlots != null && pSlots.arraySize == 3);
                     Check("Serialization Snapshot: Prefab _playButton non-null", puiSO.FindProperty("_playButton")?.objectReferenceValue != null);
                     Check("Serialization Snapshot: Prefab _stopButton non-null", puiSO.FindProperty("_stopButton")?.objectReferenceValue != null);
                 }

@@ -118,15 +118,6 @@ namespace AppleteaSystems.StageSyncSystem
         [UdonSynced]
         int _stageRepPerformerOffsetMs = 0;
 
-        [UdonSynced]
-        int _beaconPlayerId0 = -1;
-
-        [UdonSynced]
-        int _beaconPlayerId1 = -1;
-
-        [UdonSynced]
-        int _beaconPlayerId2 = -1;
-
         // Local Variables
         bool _isPerformer = false;
         bool _isInsidePerformerArea = false;
@@ -152,14 +143,10 @@ namespace AppleteaSystems.StageSyncSystem
         bool _pendingForceLaunchWhenOwnerReady = false;
         int _pendingForceLaunchSessionId = -1;
         bool _isLoadingPollScheduled = false;
-        float _lastLatencyRecalcTime = -10f;
-        bool _isLatencyRecalcScheduled = false;
         string _lastAbortReason = "";
         string _lastVideoErrorSummary = "";
         int _playbackLatencyRpcCount = 0;
         int _postStageLatencyRecalcCount = 0;
-        bool _forcedPerformerBeaconActivatedInSession = false;
-        bool _forcedPerformerBeaconRestoredAfterSession = false;
 
         // Ready & Error Tracking (Owner / All)
         DataList _expectedPlayerIds = new DataList();
@@ -167,12 +154,7 @@ namespace AppleteaSystems.StageSyncSystem
         DataList _failedPlayerIds = new DataList();
         DataList _performerPlayerIds = new DataList();
 
-        // Latency Calculation (Bidirectional clock-skew-canceled triangulation & 2-player pair method via NetworkCallable)
-        DataDictionary _pairDelays = new DataDictionary();
-        DataDictionary _directedPairDelays = new DataDictionary();
-        DataDictionary _directedPairPrev1 = new DataDictionary();
-        DataDictionary _directedPairPrev2 = new DataDictionary();
-        DataList _knownPlayers = new DataList();
+        // Latency Calculation (Phase 2 RTT Estimator)
         float _networkDelay = 0f;
         bool _hasMeasuredNetworkDelay = false;
         bool _isStageOffsetLocked = false;
@@ -217,12 +199,6 @@ namespace AppleteaSystems.StageSyncSystem
         [Header("Observability (Structured Logging)")]
         [SerializeField] bool _enableStructuredLog = false;
 
-        [Header("Delay Estimator (Shadow / A-B Testing)")]
-        [SerializeField] int _delayEstimatorMode = 0; // 0 = LegacyMin3_ShadowMethodA (Default), 1 = MethodA_MedianConfidence
-        [SerializeField] int _methodAMaxSampleAgeMs = 60000;
-        [SerializeField] float _methodAMaxIqrMs = 60f;
-        [SerializeField] int _methodAMinDirectedSamples = 3;
-
         [Header("Audience Staggered Start (No.23)")]
         [SerializeField] bool _enableAudienceStaggeredStart = true;
         [SerializeField] int _repPerformerOffsetMode = 0; // 0 = Max (Provisional), 1 = Median
@@ -243,40 +219,6 @@ namespace AppleteaSystems.StageSyncSystem
         int _localResumeSeq = 0;
         float _lastVerifySeekDiffMs = 0f;
         bool _lastVerifySeekDidSeek = false;
-
-        const int DirectedHistoryCapacity = 9;
-        DataDictionary _directedHistoryValues = new DataDictionary();
-        DataDictionary _directedHistoryTimes = new DataDictionary();
-        DataDictionary _directedMedianDelays = new DataDictionary();
-        DataDictionary _directedMedianTimestamps = new DataDictionary();
-        DataDictionary _directedMedianSampleCounts = new DataDictionary();
-        DataDictionary _undirectedMedianDelays = new DataDictionary();
-        DataDictionary _undirectedMedianTimestamps = new DataDictionary();
-        DataDictionary _pairSkewMs = new DataDictionary();
-        int _directedOutlierCount = 0;
-        int _clockSkewAnomalyCount = 0;
-        int _rejectedLatencyRpcCount = 0;
-        int _localBeaconPingSentCount = 0;
-        int _localBeaconRelaySentCount = 0;
-
-        float _shadowMethodADelaySeconds = 0f;
-        bool _shadowMethodAValid = false;
-        bool _shadowMethodAConfident = false;
-        int _shadowMethodACandidateCount = 0;
-        float _shadowMethodAIqrMs = 0f;
-        int _shadowMethodAAgeMs = 0;
-        int _shadowMethodAMinEdgeSamples = 0;
-
-        const int RecentSampleRingSize = 16;
-        int _recentSampleSeq = 0;
-        int[] _recentSampleServerTime = new int[RecentSampleRingSize];
-        int[] _recentSampleSender = new int[RecentSampleRingSize];
-        int[] _recentSampleReceiver = new int[RecentSampleRingSize];
-        int[] _recentSampleRawMs = new int[RecentSampleRingSize];
-        int[] _recentSampleFilteredMin3Ms = new int[RecentSampleRingSize];
-        int[] _recentSampleFilteredMedMs = new int[RecentSampleRingSize];
-        float[] _recentSampleSkewMs = new float[RecentSampleRingSize];
-        bool[] _recentSampleOutlier = new bool[RecentSampleRingSize];
 
         #region Accessor
 
@@ -338,24 +280,10 @@ namespace AppleteaSystems.StageSyncSystem
         public bool IsLoadedStandby => _isLoadedStandby;
         public bool IsStagePlaying => _isStagePlaying;
         public bool IsLoadingOrPlaying => _isWaitingForReady || _isLoadedStandby || _isStagePlaying;
-        public int BeaconPlayerId0 => _beaconPlayerId0;
-        public int BeaconPlayerId1 => _beaconPlayerId1;
-        public int BeaconPlayerId2 => _beaconPlayerId2;
-        public bool IsLocalForcedPerformerBeacon
-        {
-            get
-            {
-                if (_beaconPlayerId0 < 0 || !Utilities.IsValid(Networking.LocalPlayer)) return false;
-                return Networking.LocalPlayer.playerId == _beaconPlayerId0;
-            }
-        }
-        public int LocalBeaconIndex => GetLocalBeaconIndex();
         public string LastAbortReason => _lastAbortReason;
         public string LastVideoErrorSummary => _lastVideoErrorSummary;
         public int PlaybackLatencyRpcCount => _playbackLatencyRpcCount;
         public int PostStageLatencyRecalcCount => _postStageLatencyRecalcCount;
-        public bool ForcedPerformerBeaconActivatedInSession => _forcedPerformerBeaconActivatedInSession;
-        public bool ForcedPerformerBeaconRestoredAfterSession => _forcedPerformerBeaconRestoredAfterSession;
         public bool IsInsidePerformerArea => _isInsidePerformerArea;
         public bool HasPendingLatencyUpdate => _hasPendingLatencyUpdate;
         public float ErrorAbortThresholdPercent => ErrorAbortThreshold;
@@ -625,9 +553,9 @@ namespace AppleteaSystems.StageSyncSystem
             {
                 _isInsidePerformerArea = value;
 
-                // 演出の読み込み中・待機中または上演中は、演者がステージ端へ移動してトリガーから一時退出したり、
-                // Slot 0強制演者ビーコンに指定されている場合でも、上演終了まで演者状態をロックする
-                if (!value && IsLoadingOrPlaying && (_isPerformer || IsLocalForcedPerformerBeacon))
+                // 演出の読み込み中・待機中または上演中は、演者がステージ端へ移動してトリガーから一時退出した場合でも、
+                // 上演終了まで演者状態をロックする
+                if (!value && IsLoadingOrPlaying && _isPerformer)
                 {
                     return;
                 }
@@ -663,28 +591,10 @@ namespace AppleteaSystems.StageSyncSystem
         public int AudienceDelaysMs => AudienceDelays;
         public float SyncAccuracySeconds => SyncAccuracy;
         public bool HasMeasuredNetworkDelay => _hasMeasuredNetworkDelay;
-        public DataList KnownPlayers => _knownPlayers;
         public DataList PerformerPlayerIds => _performerPlayerIds;
-        public DataDictionary DirectedPairDelays => _directedPairDelays;
-        public DataDictionary DirectedPairRawDelays => _directedPairPrev1;
-        public DataDictionary UndirectedPairDelays => _pairDelays;
         public float DebugAppliedOffsetSeconds => GetOffsetSeconds();
         public float DebugTargetStageVideoTime => GetTargetStageVideoTime();
         public float DebugCurrentVideoTime => GetCurrentVideoTime();
-        public int DelayEstimatorMode => _delayEstimatorMode;
-        public float ShadowMethodADelaySeconds => _shadowMethodADelaySeconds;
-        public bool ShadowMethodAValid => _shadowMethodAValid;
-        public bool ShadowMethodAConfident => _shadowMethodAConfident;
-        public int ShadowMethodACandidateCount => _shadowMethodACandidateCount;
-        public float ShadowMethodAIqrMs => _shadowMethodAIqrMs;
-        public int ShadowMethodAAgeMs => _shadowMethodAAgeMs;
-        public int ShadowMethodAMinEdgeSamples => _shadowMethodAMinEdgeSamples;
-        public float DebugShadowMethodAOffsetSeconds => GetShadowMethodAOffsetSeconds();
-        public int DirectedOutlierCount => _directedOutlierCount;
-        public int ClockSkewAnomalyCount => _clockSkewAnomalyCount;
-        public int RejectedLatencyRpcCount => _rejectedLatencyRpcCount;
-        public int LocalBeaconPingSentCount => _localBeaconPingSentCount;
-        public int LocalBeaconRelaySentCount => _localBeaconRelaySentCount;
         public bool EnableAudienceStaggeredStart => _enableAudienceStaggeredStart;
         public int StageRepPerformerOffsetMs => _enableAudienceStaggeredStart ? (_localStageRepPerformerOffsetMs > 0 ? _localStageRepPerformerOffsetMs : _stageRepPerformerOffsetMs) : 0;
         public bool IsWaitingForStaggeredStart => _isWaitingForStaggeredStart;
@@ -694,72 +604,6 @@ namespace AppleteaSystems.StageSyncSystem
         public int LocalResumeSeq => _localResumeSeq;
         public float LastVerifySeekDiffMs => _lastVerifySeekDiffMs;
         public bool LastVerifySeekDidSeek => _lastVerifySeekDidSeek;
-        public int RecentSampleSeq => _recentSampleSeq;
-        public int RecentSampleRingCapacity => RecentSampleRingSize;
-        public int GetRecentSampleServerTime(int slot) => (slot >= 0 && slot < RecentSampleRingSize) ? _recentSampleServerTime[slot] : 0;
-        public int GetRecentSampleSender(int slot) => (slot >= 0 && slot < RecentSampleRingSize) ? _recentSampleSender[slot] : -1;
-        public int GetRecentSampleReceiver(int slot) => (slot >= 0 && slot < RecentSampleRingSize) ? _recentSampleReceiver[slot] : -1;
-        public int GetRecentSampleRawMs(int slot) => (slot >= 0 && slot < RecentSampleRingSize) ? _recentSampleRawMs[slot] : 0;
-        public int GetRecentSampleFilteredMin3Ms(int slot) => (slot >= 0 && slot < RecentSampleRingSize) ? _recentSampleFilteredMin3Ms[slot] : 0;
-        public int GetRecentSampleFilteredMedMs(int slot) => (slot >= 0 && slot < RecentSampleRingSize) ? _recentSampleFilteredMedMs[slot] : 0;
-        public float GetRecentSampleSkewMs(int slot) => (slot >= 0 && slot < RecentSampleRingSize) ? _recentSampleSkewMs[slot] : 0f;
-        public bool GetRecentSampleOutlier(int slot) => (slot >= 0 && slot < RecentSampleRingSize) && _recentSampleOutlier[slot];
-
-        public float DebugVideoDuration
-        {
-            get
-            {
-#if SSS_YAMAPLAYER
-                if (IsUsingYamaPlayer()) return YamaPlayer_controller.Duration;
-#endif
-#if SSS_IWASYNC
-                if (IsUsingIwaSync()) return Iwasync_core.duration;
-#endif
-                return 0f;
-            }
-        }
-
-        public bool DebugIsVideoLooping
-        {
-            get
-            {
-#if SSS_YAMAPLAYER
-                if (IsUsingYamaPlayer()) return YamaPlayer_controller.Loop;
-#endif
-#if SSS_IWASYNC
-                if (IsUsingIwaSync()) return Iwasync_core.loop;
-#endif
-                return false;
-            }
-        }
-
-        public float DebugUnshiftedStageVideoTime
-        {
-            get
-            {
-                if (!_isStagePlaying || _stageStartServerTime == 0) return 0f;
-                float elapsed = Mathf.Max(0f, (Networking.GetServerTimeInMilliseconds() - _stageStartServerTime) / 1000f);
-                float duration = DebugVideoDuration;
-                if (duration > 0f && !float.IsInfinity(duration))
-                {
-                    if (DebugIsVideoLooping) return elapsed % duration;
-                    return Mathf.Clamp(elapsed, 0f, duration);
-                }
-                return elapsed;
-            }
-        }
-
-        public float DebugCurrentTimelineTime
-        {
-            get
-            {
-                if (!_isStagePlaying || _directions == null || _playingObjectIndex < 0 || _playingObjectIndex >= _directions.Length) return 0f;
-                DirectionObject dir = _directions[_playingObjectIndex];
-                if (dir == null || dir.playableDirector == null || !dir.gameObject.activeSelf) return 0f;
-                return (float)dir.playableDirector.time;
-            }
-        }
-
         #endregion
 
         #endregion
@@ -857,12 +701,10 @@ namespace AppleteaSystems.StageSyncSystem
             if (Utilities.IsValid(player))
             {
                 int leftId = player.playerId;
-                RemoveFromList(_knownPlayers, leftId);
                 RemoveFromList(_performerPlayerIds, leftId);
                 RemoveFromList(_expectedPlayerIds, leftId);
                 RemoveFromList(_readyPlayerIds, leftId);
                 RemoveFromList(_failedPlayerIds, leftId);
-                RemovePlayerFromDelayDictionaries(leftId);
                 _performerReportedOffsetsMs.Remove(leftId);
             }
 
@@ -884,7 +726,6 @@ namespace AppleteaSystems.StageSyncSystem
             if (_uiController != null)
             {
                 _uiController.RefreshDelayStatusUI();
-                _uiController.RefreshBeaconAssignmentUI();
             }
 
             if (Networking.IsOwner(gameObject) && _isWaitingForReady)
@@ -898,21 +739,18 @@ namespace AppleteaSystems.StageSyncSystem
             LogStructuredEvent("OnDeserialization", $"wait={_isWaitingForReady} standby={_isLoadedStandby} play={_isStagePlaying} obj={_playingObjectIndex}");
             if (_isWaitingForReady)
             {
-                ApplyForcedPerformerBeaconModeIfNeeded();
                 MuteVideoPlayerForLoading();
                 StopAllDirections();
                 if (_uiController != null) _uiController.SetSettingsLocked(true);
             }
             else if (_isLoadedStandby)
             {
-                ApplyForcedPerformerBeaconModeIfNeeded();
                 MuteVideoPlayerForLoading();
                 StopAllDirections();
                 if (_uiController != null) _uiController.SetSettingsLocked(true);
             }
             else if (_isStagePlaying)
             {
-                ApplyForcedPerformerBeaconModeIfNeeded();
                 if (_uiController != null) _uiController.SetSettingsLocked(true);
                 RestoreVideoPlayerVolume();
                 // 既に現在のセッションを再生中の既存プレイヤーは、途中参加者入室時のシリアライズで再同期しないように保護
@@ -972,7 +810,6 @@ namespace AppleteaSystems.StageSyncSystem
             {
                 _uiController.RefreshDelayStatusUI();
                 _uiController.RefreshPlaybackControlsUI();
-                _uiController.RefreshBeaconAssignmentUI();
                 _uiController.RefreshUrlOverrideUI();
             }
 
@@ -1570,8 +1407,6 @@ namespace AppleteaSystems.StageSyncSystem
             _lastAbortReason = "";
             _lastVideoErrorSummary = "";
             _playbackLatencyRpcCount = 0;
-            _forcedPerformerBeaconActivatedInSession = false;
-            _forcedPerformerBeaconRestoredAfterSession = false;
             _avProErrorCountInSession = 0;
             _hasFallenBackInSession = false;
             _isWaitingForStaggeredStart = false;
@@ -1581,7 +1416,6 @@ namespace AppleteaSystems.StageSyncSystem
 
             Debug.Log($"[SSS-Lifecycle] BeginLoading | Session={sessionId} | Object={objectIndex}");
 
-            ApplyForcedPerformerBeaconModeIfNeeded();
 
             if (_uiController != null)
             {
@@ -1873,7 +1707,6 @@ namespace AppleteaSystems.StageSyncSystem
             // 演者が存在する場合のみ動画ロード時間を利用してインスタンス内の通信遅延を計測
             if (HasActivePerformer())
             {
-                TriggerBeaconLatencyPing();
             }
 
             if (_uiController != null)
@@ -1937,32 +1770,6 @@ namespace AppleteaSystems.StageSyncSystem
             LogStructuredEvent("NetNotifyLoadStatus", $"pid={playerId} ok={isSuccess} perf={isPerformer}");
             UpdatePerformerIdList(playerId, isPerformer);
 
-            // 動画ロード完了通知のサーバー時刻をピギーバック活用し、yt-dlp負荷が収まった状態での高精度な片道遅延サンプルを取得する
-            // ただし上演中や、受信側自身がまだ動画ロード中（AVPro初期化等によるメインスレッドスパイク中）の場合は記録・中継しない
-            if (!_isStagePlaying && Utilities.IsValid(Networking.LocalPlayer))
-            {
-                int localId = Networking.LocalPlayer.playerId;
-                bool localIsReadyForSession = !_isWaitingForReady || (_localReadySessionId == sessionId);
-                if (localId != playerId && sendServerTime != 0 && localIsReadyForSession)
-                {
-                    int rawDelayMs = ComputeServerDeltaMs(Networking.GetServerTimeInMilliseconds(), sendServerTime);
-                    RecordDirectedPairDelay(playerId, localId, rawDelayMs);
-                    UpdateNetworkDelay();
-
-                    int beaconOrder = GetLocalBeaconIndex();
-                    if (beaconOrder >= 0 && beaconOrder < 3)
-                    {
-                        _localBeaconRelaySentCount++;
-                        SendCustomNetworkEvent(
-                            NetworkEventTarget.All,
-                            nameof(NetReceiveLatencyRecord),
-                            playerId,
-                            localId,
-                            rawDelayMs
-                        );
-                    }
-                }
-            }
 
             if (!_isWaitingForReady || sessionId != _playbackSessionId) return;
 
@@ -2233,7 +2040,6 @@ namespace AppleteaSystems.StageSyncSystem
             _isStageOffsetLocked = true;
             Debug.Log($"[SSS-Lifecycle] LoadedStandby | Session={sessionId} | Object={objectIndex}");
 
-            ApplyForcedPerformerBeaconModeIfNeeded();
             ApplyOffset();
             if (_isPerformer && !_isStagePlaying)
             {
@@ -2285,7 +2091,7 @@ namespace AppleteaSystems.StageSyncSystem
             _pendingForceLaunchWhenOwnerReady = false;
             _pendingForceLaunchSessionId = -1;
             _stageStartServerTime = Networking.GetServerTimeInMilliseconds();
-            _stageStartedInFallback = _useFallbackDelay || (VRCPlayerApi.GetPlayerCount() < 2) || (HasActivePerformer() && !_hasMeasuredNetworkDelay);
+            _stageStartedInFallback = _useFallbackDelay || _forceFixedFallbackDelay || _rttGuardFallbackActive || (VRCPlayerApi.GetPlayerCount() < 2) || (HasActivePerformer() && !_hasMeasuredNetworkDelay);
             _stageRepPerformerOffsetMs = _enableAudienceStaggeredStart ? AggregateRepresentativePerformerOffsetMs() : 0;
             _localStageRepPerformerOffsetMs = _stageRepPerformerOffsetMs;
             RequestSerialization();
@@ -2563,7 +2369,6 @@ namespace AppleteaSystems.StageSyncSystem
             _lastStaggeredWaitMs = 0;
             _lastStartWasSeekJoin = false;
 
-            ApplyForcedPerformerBeaconModeIfNeeded();
 
             if (_uiController != null)
             {
@@ -2703,531 +2508,7 @@ namespace AppleteaSystems.StageSyncSystem
 
         public void RequestLatencyUpdate()
         {
-            if (_useRttDelayEstimator)
-            {
-                SampleRttNow();
-                return;
-            }
-            if (_isStagePlaying) return;
-            if (!Utilities.IsValid(Networking.LocalPlayer)) return;
-            if (!HasActivePerformer() || _useFallbackDelay) return;
-            SendCustomNetworkEvent(NetworkEventTarget.All, nameof(NetRequestBeaconPings));
-            SendLatencyPing();
-        }
-
-        [NetworkCallable(100)]
-        public void NetRequestBeaconPings()
-        {
-            if (_useRttDelayEstimator || _isStagePlaying) return;
-            TriggerBeaconLatencyPing();
-        }
-
-        private void TriggerBeaconLatencyPing()
-        {
-            if (_useRttDelayEstimator || _isStagePlaying) return;
-            if (!Utilities.IsValid(Networking.LocalPlayer)) return;
-            if (!HasActivePerformer() || _useFallbackDelay) return;
-            int beaconOrder = GetLocalBeaconIndex();
-            if (beaconOrder >= 0 && beaconOrder < 3)
-            {
-                float delay = 0.05f + beaconOrder * 0.15f;
-                SendCustomEventDelayedSeconds(nameof(SendLatencyPing), delay);
-            }
-        }
-
-        public void SendLatencyPing()
-        {
-            if (_isStagePlaying) return;
-            if (!Utilities.IsValid(Networking.LocalPlayer)) return;
-            _localBeaconPingSentCount++;
-            SendCustomNetworkEvent(
-                NetworkEventTarget.All,
-                nameof(NetReceiveLatencyPing),
-                Networking.LocalPlayer.playerId,
-                Networking.GetServerTimeInMilliseconds()
-            );
-        }
-
-        [NetworkCallable(100)]
-        public void NetReceiveLatencyPing(int senderId, int sendServerTime)
-        {
-            if (_isStagePlaying)
-            {
-                _playbackLatencyRpcCount++;
-                return;
-            }
-            if (NetworkCalling.InNetworkCall)
-            {
-                if (!Utilities.IsValid(NetworkCalling.CallingPlayer)) return;
-                senderId = NetworkCalling.CallingPlayer.playerId;
-            }
-            if (!Utilities.IsValid(Networking.LocalPlayer)) return;
-            int localId = Networking.LocalPlayer.playerId;
-            if (localId == senderId) return;
-
-            int rawDelayMs = ComputeServerDeltaMs(Networking.GetServerTimeInMilliseconds(), sendServerTime);
-
-            RecordDirectedPairDelay(senderId, localId, rawDelayMs);
-            RequestThrottledLatencyUpdate();
-
-            int beaconOrder = GetLocalBeaconIndex();
-            if (beaconOrder >= 0 && beaconOrder < 3)
-            {
-                _localBeaconRelaySentCount++;
-                SendCustomNetworkEvent(
-                    NetworkEventTarget.All,
-                    nameof(NetReceiveLatencyRecord),
-                    senderId,
-                    localId,
-                    rawDelayMs
-                );
-            }
-        }
-
-        [NetworkCallable(100)]
-        public void NetReceiveLatencyRecord(int senderId, int receiverId, int delayMs)
-        {
-            if (_isStagePlaying)
-            {
-                _playbackLatencyRpcCount++;
-                return;
-            }
-            if (NetworkCalling.InNetworkCall)
-            {
-                if (!Utilities.IsValid(NetworkCalling.CallingPlayer))
-                {
-                    _rejectedLatencyRpcCount++;
-                    return;
-                }
-                int callerId = NetworkCalling.CallingPlayer.playerId;
-                if (callerId != receiverId || !IsPlayerBeacon(callerId))
-                {
-                    _rejectedLatencyRpcCount++;
-                    return;
-                }
-            }
-            // 受信者本人は NetReceiveLatencyPing / NetNotifyPlayerLoadStatus 内で既に記録済みのため重複履歴投入を防ぐ
-            if (Utilities.IsValid(Networking.LocalPlayer) && Networking.LocalPlayer.playerId == receiverId) return;
-            RecordDirectedPairDelay(senderId, receiverId, delayMs);
-            RequestThrottledLatencyUpdate();
-        }
-
-        private void RequestThrottledLatencyUpdate()
-        {
-            float elapsed = Time.time - _lastLatencyRecalcTime;
-            if (elapsed >= 0.35f)
-            {
-                UpdateNetworkDelay();
-            }
-            else if (!_isLatencyRecalcScheduled)
-            {
-                _isLatencyRecalcScheduled = true;
-                SendCustomEventDelayedSeconds(nameof(ExecuteThrottledLatencyUpdate), 0.35f - elapsed);
-            }
-        }
-
-        public void ExecuteThrottledLatencyUpdate()
-        {
-            _isLatencyRecalcScheduled = false;
-            if (_isStagePlaying && !_isWaitingForReady && _isStageOffsetLocked)
-            {
-                _hasPendingLatencyUpdate = true;
-                return;
-            }
-            UpdateNetworkDelay();
-        }
-
-        public void SetDesignatedBeacons(int slot0, int slot1, int slot2)
-        {
-            // 重複ID除去
-            if (slot1 >= 0 && slot1 == slot0) slot1 = -1;
-            if (slot2 >= 0 && (slot2 == slot0 || slot2 == slot1)) slot2 = -1;
-
-            _beaconPlayerId0 = slot0;
-            _beaconPlayerId1 = slot1;
-            _beaconPlayerId2 = slot2;
-
-            if (Networking.IsOwner(gameObject))
-            {
-                RequestSerialization();
-            }
-
-            if (!_isStagePlaying)
-            {
-                UpdateNetworkDelay();
-                ApplyOffset();
-                if (HasActivePerformer())
-                {
-                    RequestLatencyUpdate();
-                }
-            }
-        }
-
-        private void ApplyForcedPerformerBeaconModeIfNeeded()
-        {
-            if (!IsLocalForcedPerformerBeacon || !IsLoadingOrPlaying) return;
-            if (!Utilities.IsValid(Networking.LocalPlayer)) return;
-
-            _forcedPerformerBeaconActivatedInSession = true;
-            int localId = Networking.LocalPlayer.playerId;
-            if (!_isPerformer)
-            {
-                _isPerformer = true;
-                ApplyOffset();
-                ApplyPerformerObjects();
-                UpdatePerformerIdList(localId, true);
-                if (!_isStagePlaying)
-                {
-                    SyncLocalPerformerState();
-                }
-                if (_performerUIController != null)
-                {
-                    _performerUIController.OnPerformerRoleChanged(true);
-                }
-            }
-        }
-
-        private bool IsPlayerBeacon(int targetPlayerId)
-        {
-            if (targetPlayerId < 0) return false;
-            int count = VRCPlayerApi.GetPlayerCount();
-            if (count <= 0) return false;
-
-            VRCPlayerApi[] players = new VRCPlayerApi[count];
-            VRCPlayerApi.GetPlayers(players);
-            int[] playerIds = new int[count];
-            int validCount = 0;
-            for (int i = 0; i < players.Length; i++)
-            {
-                if (Utilities.IsValid(players[i]))
-                {
-                    playerIds[validCount++] = players[i].playerId;
-                }
-            }
-            int[] activePlayerIds = new int[validCount];
-            for (int i = 0; i < validCount; i++) activePlayerIds[i] = playerIds[i];
-
-            int localId = Utilities.IsValid(Networking.LocalPlayer) ? Networking.LocalPlayer.playerId : -1;
-            int perfCount = _performerPlayerIds != null ? _performerPlayerIds.Count : 0;
-            int[] performerIds = new int[perfCount + (_isPerformer ? 1 : 0)];
-            for (int i = 0; i < perfCount; i++) performerIds[i] = _performerPlayerIds[i].Int;
-            if (_isPerformer && localId >= 0) performerIds[perfCount] = localId;
-
-            return ResolveBeaconIndexPure(targetPlayerId, activePlayerIds, performerIds, _beaconPlayerId0, _beaconPlayerId1, _beaconPlayerId2) < 3;
-        }
-
-        private int GetLocalBeaconIndex()
-        {
-            if (!Utilities.IsValid(Networking.LocalPlayer)) return -1;
-            int localId = Networking.LocalPlayer.playerId;
-
-            int count = VRCPlayerApi.GetPlayerCount();
-            if (count <= 0) return 0;
-
-            VRCPlayerApi[] players = new VRCPlayerApi[count];
-            VRCPlayerApi.GetPlayers(players);
-
-            int[] playerIds = new int[count];
-            int validCount = 0;
-            for (int i = 0; i < players.Length; i++)
-            {
-                if (Utilities.IsValid(players[i]))
-                {
-                    playerIds[validCount] = players[i].playerId;
-                    validCount++;
-                }
-            }
-            int[] activePlayerIds = new int[validCount];
-            for (int i = 0; i < validCount; i++) activePlayerIds[i] = playerIds[i];
-
-            int perfCount = _performerPlayerIds != null ? _performerPlayerIds.Count : 0;
-            int[] performerIds = new int[perfCount + (_isPerformer ? 1 : 0)];
-            for (int i = 0; i < perfCount; i++)
-            {
-                performerIds[i] = _performerPlayerIds[i].Int;
-            }
-            if (_isPerformer)
-            {
-                performerIds[perfCount] = localId;
-            }
-
-            return ResolveBeaconIndexPure(localId, activePlayerIds, performerIds, _beaconPlayerId0, _beaconPlayerId1, _beaconPlayerId2);
-        }
-
-        public int ResolveBeaconIndexPure(int localId, int[] playerIds, int[] performerIds, int slot0, int slot1, int slot2)
-        {
-            if (playerIds == null || playerIds.Length == 0) return 0;
-
-            int[] designated = new int[3];
-            designated[0] = ContainsInt(playerIds, slot0) ? slot0 : -1;
-            designated[1] = ContainsInt(playerIds, slot1) ? slot1 : -1;
-            designated[2] = ContainsInt(playerIds, slot2) ? slot2 : -1;
-
-            for (int k = 0; k < 3; k++)
-            {
-                if (designated[k] == localId) return k;
-            }
-
-            int openSlots = 0;
-            for (int k = 0; k < 3; k++)
-            {
-                if (designated[k] < 0) openSlots++;
-            }
-            if (openSlots <= 0) return 3;
-
-            bool hasDesignatedPerformerBeacon = designated[0] >= 0;
-            bool localIsPerformer = ContainsInt(performerIds, localId);
-
-            // Slot 0 が明示指定されている場合は実演者に負荷を掛けないため、空き枠の自動補完から実演者を除外する
-            if (hasDesignatedPerformerBeacon && localIsPerformer)
-            {
-                return 3;
-            }
-
-            int higherAutoCount = 0;
-            for (int i = 0; i < playerIds.Length; i++)
-            {
-                int pid = playerIds[i];
-                if (pid == localId) continue;
-                if (pid == designated[0] || pid == designated[1] || pid == designated[2]) continue;
-
-                bool otherIsPerformer = ContainsInt(performerIds, pid);
-                if (hasDesignatedPerformerBeacon)
-                {
-                    if (!otherIsPerformer && pid < localId)
-                    {
-                        higherAutoCount++;
-                    }
-                }
-                else
-                {
-                    if (localIsPerformer)
-                    {
-                        if (otherIsPerformer && pid < localId)
-                        {
-                            higherAutoCount++;
-                        }
-                    }
-                    else
-                    {
-                        if (otherIsPerformer || pid < localId)
-                        {
-                            higherAutoCount++;
-                        }
-                    }
-                }
-            }
-
-            if (higherAutoCount >= openSlots) return 3;
-
-            int seenOpen = 0;
-            for (int k = 0; k < 3; k++)
-            {
-                if (designated[k] < 0)
-                {
-                    if (seenOpen == higherAutoCount) return k;
-                    seenOpen++;
-                }
-            }
-            return 3;
-        }
-
-        private bool ContainsInt(int[] arr, int value)
-        {
-            if (arr == null || value < 0) return false;
-            for (int i = 0; i < arr.Length; i++)
-            {
-                if (arr[i] == value) return true;
-            }
-            return false;
-        }
-
-        private bool IsPlayerActiveInList(VRCPlayerApi[] players, int targetId)
-        {
-            if (targetId < 0 || players == null) return false;
-            for (int i = 0; i < players.Length; i++)
-            {
-                if (Utilities.IsValid(players[i]) && players[i].playerId == targetId) return true;
-            }
-            return false;
-        }
-
-        private string GetPairKey(int player1, int player2)
-        {
-            return player1 < player2 ? $"{player1}_{player2}" : $"{player2}_{player1}";
-        }
-
-        private void RecordDirectedPairDelay(int senderId, int receiverId, int rawDelayMs)
-        {
-            if (senderId == receiverId) return;
-            if (!_knownPlayers.Contains(senderId)) _knownPlayers.Add(senderId);
-            if (!_knownPlayers.Contains(receiverId)) _knownPlayers.Add(receiverId);
-
-            int nowServerMs = Networking.GetServerTimeInMilliseconds();
-
-            // 異常値保護（時計ズレ δ を相殺できるよう符号付きのまま保持する）
-            bool isOutlier = rawDelayMs < -2000 || rawDelayMs > 5000;
-            int clampedRaw = Mathf.Clamp(rawDelayMs, -2000, 5000);
-            string dirKey = $"{senderId}_{receiverId}";
-            int filteredDirDelay = clampedRaw;
-
-            // 現行 Operational: 直近3サンプル窓の最小値フィルタ
-            if (_directedPairPrev1.TryGetValue(dirKey, TokenType.Int, out DataToken prev1Token))
-            {
-                int prev1 = prev1Token.Int;
-                filteredDirDelay = Mathf.Min(clampedRaw, prev1);
-                if (_directedPairPrev2.TryGetValue(dirKey, TokenType.Int, out DataToken prev2Token))
-                {
-                    filteredDirDelay = Mathf.Min(filteredDirDelay, prev2Token.Int);
-                }
-                _directedPairPrev2.SetValue(dirKey, prev1);
-            }
-            _directedPairPrev1.SetValue(dirKey, clampedRaw);
-            _directedPairDelays.SetValue(dirKey, filteredDirDelay);
-
-            string revKey = $"{receiverId}_{senderId}";
-            int pairDelay;
-            if (_directedPairDelays.TryGetValue(revKey, TokenType.Int, out DataToken revToken))
-            {
-                pairDelay = Mathf.Max(0, (filteredDirDelay + revToken.Int) / 2);
-            }
-            else
-            {
-                pairDelay = Mathf.Max(0, filteredDirDelay);
-            }
-
-            string undirectedKey = GetPairKey(senderId, receiverId);
-            _pairDelays.SetValue(undirectedKey, pairDelay);
-
-            // 方式A (Shadow / Opt-in): N=9 時刻付き履歴・異常値除外・中央値・鮮度管理
-            int filteredMedDelay = filteredDirDelay;
-            float skewMs = 0f;
-            if (isOutlier)
-            {
-                _directedOutlierCount++;
-            }
-            else
-            {
-                DataList valList;
-                DataList timeList;
-                if (_directedHistoryValues.TryGetValue(dirKey, TokenType.DataList, out DataToken valToken) &&
-                    _directedHistoryTimes.TryGetValue(dirKey, TokenType.DataList, out DataToken timeToken))
-                {
-                    valList = valToken.DataList;
-                    timeList = timeToken.DataList;
-                }
-                else
-                {
-                    valList = new DataList();
-                    timeList = new DataList();
-                    _directedHistoryValues.SetValue(dirKey, valList);
-                    _directedHistoryTimes.SetValue(dirKey, timeList);
-                }
-
-                valList.Add(rawDelayMs);
-                timeList.Add(nowServerMs);
-                while (valList.Count > DirectedHistoryCapacity)
-                {
-                    valList.RemoveAt(0);
-                    timeList.RemoveAt(0);
-                }
-
-                int[] freshBuf = new int[valList.Count];
-                int freshCount = 0;
-                for (int i = 0; i < valList.Count; i++)
-                {
-                    int age = ComputeServerDeltaMs(nowServerMs, timeList[i].Int);
-                    if (age >= -5000 && age <= _methodAMaxSampleAgeMs)
-                    {
-                        freshBuf[freshCount++] = valList[i].Int;
-                    }
-                }
-
-                if (freshCount > 0)
-                {
-                    filteredMedDelay = Mathf.RoundToInt(ComputeMedianFromBuffer(freshBuf, freshCount));
-                    _directedMedianDelays.SetValue(dirKey, filteredMedDelay);
-                    _directedMedianTimestamps.SetValue(dirKey, nowServerMs);
-                    _directedMedianSampleCounts.SetValue(dirKey, freshCount);
-
-                    int biAvgMed;
-                    if (_directedMedianDelays.TryGetValue(revKey, TokenType.Int, out DataToken revMedToken) &&
-                        _directedMedianTimestamps.TryGetValue(revKey, TokenType.Int, out DataToken revTimeToken) &&
-                        ComputeServerDeltaMs(nowServerMs, revTimeToken.Int) <= _methodAMaxSampleAgeMs)
-                    {
-                        int revMed = revMedToken.Int;
-                        biAvgMed = Mathf.Max(0, (filteredMedDelay + revMed) / 2);
-                        skewMs = senderId < receiverId
-                            ? (filteredMedDelay - revMed) * 0.5f
-                            : (revMed - filteredMedDelay) * 0.5f;
-                        _pairSkewMs.SetValue(undirectedKey, skewMs);
-                        if (Mathf.Abs(skewMs) > 500f)
-                        {
-                            _clockSkewAnomalyCount++;
-                        }
-                    }
-                    else
-                    {
-                        biAvgMed = Mathf.Max(0, filteredMedDelay);
-                    }
-                    _undirectedMedianDelays.SetValue(undirectedKey, biAvgMed);
-                    _undirectedMedianTimestamps.SetValue(undirectedKey, nowServerMs);
-                }
-            }
-
-            // 16スロット生サンプルリングへ記録（SSSDelayDebugMonitor が単方向参照で読み取る）
-            int slot = _recentSampleSeq % RecentSampleRingSize;
-            _recentSampleServerTime[slot] = nowServerMs;
-            _recentSampleSender[slot] = senderId;
-            _recentSampleReceiver[slot] = receiverId;
-            _recentSampleRawMs[slot] = rawDelayMs;
-            _recentSampleFilteredMin3Ms[slot] = filteredDirDelay;
-            _recentSampleFilteredMedMs[slot] = filteredMedDelay;
-            _recentSampleSkewMs[slot] = skewMs;
-            _recentSampleOutlier[slot] = isOutlier;
-            _recentSampleSeq++;
-        }
-
-        public int GetDelayWithTwoPlayers(int player1, int player2)
-        {
-            if (player1 == player2) return -1;
-            string key = GetPairKey(player1, player2);
-            if (_pairDelays.TryGetValue(key, TokenType.Int, out DataToken token))
-            {
-                return token.Int;
-            }
-            return -1;
-        }
-
-        public DataDictionary GetMyLatencyRecords()
-        {
-            DataDictionary results = new DataDictionary();
-            if (!Utilities.IsValid(Networking.LocalPlayer)) return results;
-
-            int localId = Networking.LocalPlayer.playerId;
-            for (int i = 0; i < _knownPlayers.Count; i++)
-            {
-                int otherId = _knownPlayers[i].Int;
-                if (otherId == localId) continue;
-
-                VRCPlayerApi otherPlayer = VRCPlayerApi.GetPlayerById(otherId);
-                if (!Utilities.IsValid(otherPlayer)) continue;
-
-                int record = GetDelayWithTwoPlayers(localId, otherId);
-                if (record >= 0)
-                {
-                    results.SetValue(otherId, record);
-                }
-            }
-            return results;
-        }
-
-        private bool HasBidirectionalPairDelay(int player1, int player2)
-        {
-            if (player1 == player2) return false;
-            string keyAB = $"{player1}_{player2}";
-            string keyBA = $"{player2}_{player1}";
-            return _directedPairDelays.ContainsKey(keyAB) && _directedPairDelays.ContainsKey(keyBA);
+            SampleRttNow();
         }
 
         public int ComputeServerDeltaMs(int currentMs, int previousMs)
@@ -3238,42 +2519,32 @@ namespace AppleteaSystems.StageSyncSystem
             return (int)diff;
         }
 
-        public float ComputeIQRFromBuffer(int[] buffer, int count)
+        public float DebugVideoDuration
         {
-            if (buffer == null || count < 2) return 0f;
-            int[] sorted = new int[count];
-            for (int i = 0; i < count; i++) sorted[i] = buffer[i];
-            for (int i = 1; i < count; i++)
+            get
             {
-                int key = sorted[i];
-                int j = i - 1;
-                while (j >= 0 && sorted[j] > key)
-                {
-                    sorted[j + 1] = sorted[j];
-                    j--;
-                }
-                sorted[j + 1] = key;
+#if SSS_YAMAPLAYER
+                if (IsUsingYamaPlayer()) return YamaPlayer_controller.Duration;
+#endif
+#if SSS_IWASYNC
+                if (IsUsingIwaSync()) return Iwasync_core.duration;
+#endif
+                return 0f;
             }
-            int half = count / 2;
-            int[] lower = new int[half];
-            for (int i = 0; i < half; i++) lower[i] = sorted[i];
-            int upperStart = (count + 1) / 2;
-            int upperLen = count - upperStart;
-            int[] upper = new int[upperLen];
-            for (int i = 0; i < upperLen; i++) upper[i] = sorted[upperStart + i];
-
-            float q1 = ComputeMedianFromBuffer(lower, half);
-            float q3 = ComputeMedianFromBuffer(upper, upperLen);
-            return Mathf.Max(0f, q3 - q1);
         }
 
-        public bool EvaluateMethodAConfidencePure(int candidateCount, int minEdgeSamples, float iqrMs, int ageMs)
+        public bool DebugIsVideoLooping
         {
-            return candidateCount > 0
-                && minEdgeSamples >= _methodAMinDirectedSamples
-                && iqrMs <= _methodAMaxIqrMs
-                && ageMs >= 0
-                && ageMs <= _methodAMaxSampleAgeMs;
+            get
+            {
+#if SSS_YAMAPLAYER
+                if (IsUsingYamaPlayer()) return YamaPlayer_controller.Loop;
+#endif
+#if SSS_IWASYNC
+                if (IsUsingIwaSync()) return Iwasync_core.loop;
+#endif
+                return false;
+            }
         }
 
         public float ComputeMedianFromBuffer(int[] buffer, int count)
@@ -3291,149 +2562,8 @@ namespace AppleteaSystems.StageSyncSystem
                 buffer[j + 1] = key;
             }
             int mid = count / 2;
-            if ((count % 2) == 1)
-            {
-                return buffer[mid];
-            }
+            if ((count % 2) == 1) return buffer[mid];
             return (buffer[mid - 1] + buffer[mid]) * 0.5f;
-        }
-
-        public float GetServerDelaySeconds()
-        {
-            DataDictionary records = GetMyLatencyRecords();
-            if (records.Count <= 0) return 0f;
-
-            int localId = Utilities.IsValid(Networking.LocalPlayer) ? Networking.LocalPlayer.playerId : -1;
-            DataList keys = records.GetKeys();
-            int keyCount = keys.Count;
-
-            // 1. 3人以上での三角測量（全3辺で双方向計測が完了し時計ズレδが相殺された三角形を優先し、全候補の中央値で単一ペア異常値を排除）
-            if (keyCount >= 2)
-            {
-                int maxTriangles = (keyCount * (keyCount - 1)) / 2;
-                int[] biPerfTriangles = new int[maxTriangles];
-                int biPerfCount = 0;
-                int[] biAllTriangles = new int[maxTriangles];
-                int biAllCount = 0;
-                int[] fallbackPerfTriangles = new int[maxTriangles];
-                int fallbackPerfCount = 0;
-                int[] fallbackAllTriangles = new int[maxTriangles];
-                int fallbackAllCount = 0;
-
-                for (int x = keyCount - 1; x >= 0; x--)
-                {
-                    for (int y = x - 1; y >= 0; y--)
-                    {
-                        int playerX = keys[x].Int;
-                        int playerY = keys[y].Int;
-                        int delayXY = GetDelayWithTwoPlayers(playerX, playerY);
-                        if (delayXY < 0) continue;
-
-                        int delayX = records[playerX].Int;
-                        int delayY = records[playerY].Int;
-                        int candidateMs = Mathf.Max(0, (delayX + delayY - delayXY) / 2);
-                        bool involvesPerformer = _performerPlayerIds.Contains(playerX) || _performerPlayerIds.Contains(playerY);
-                        bool isFullyBidirectional = localId >= 0
-                            && HasBidirectionalPairDelay(localId, playerX)
-                            && HasBidirectionalPairDelay(localId, playerY)
-                            && HasBidirectionalPairDelay(playerX, playerY);
-
-                        if (isFullyBidirectional)
-                        {
-                            biAllTriangles[biAllCount++] = candidateMs;
-                            if (involvesPerformer)
-                            {
-                                biPerfTriangles[biPerfCount++] = candidateMs;
-                            }
-                        }
-
-                        fallbackAllTriangles[fallbackAllCount++] = candidateMs;
-                        if (involvesPerformer)
-                        {
-                            fallbackPerfTriangles[fallbackPerfCount++] = candidateMs;
-                        }
-                    }
-                }
-
-                float medianTriangleMs = -1f;
-                if (biAllCount > 0)
-                {
-                    medianTriangleMs = ComputeMedianFromBuffer(biAllTriangles, biAllCount);
-                }
-                else if (fallbackPerfCount > 0)
-                {
-                    medianTriangleMs = ComputeMedianFromBuffer(fallbackPerfTriangles, fallbackPerfCount);
-                }
-                else if (fallbackAllCount > 0)
-                {
-                    medianTriangleMs = ComputeMedianFromBuffer(fallbackAllTriangles, fallbackAllCount);
-                }
-
-                if (medianTriangleMs >= 0f)
-                {
-                    _hasMeasuredNetworkDelay = true;
-                    return medianTriangleMs / 1000f;
-                }
-            }
-
-            // 2. 2人インスタンス時（または三角ペア成立前）の双方向ペア遅延折半方式（中央値採用）
-            int[] biPerfPairs = new int[keyCount];
-            int biPerfPairCount = 0;
-            int[] biAllPairs = new int[keyCount];
-            int biAllPairCount = 0;
-            int[] fallbackPerfPairs = new int[keyCount];
-            int fallbackPerfPairCount = 0;
-            int[] fallbackAllPairs = new int[keyCount];
-            int fallbackAllPairCount = 0;
-
-            for (int i = keyCount - 1; i >= 0; i--)
-            {
-                int otherId = keys[i].Int;
-                int delayMs = records[otherId].Int;
-                bool isPerf = _performerPlayerIds.Contains(otherId);
-                bool isBi = localId >= 0 && HasBidirectionalPairDelay(localId, otherId);
-
-                if (isBi)
-                {
-                    biAllPairs[biAllPairCount++] = delayMs;
-                    if (isPerf)
-                    {
-                        biPerfPairs[biPerfPairCount++] = delayMs;
-                    }
-                }
-
-                fallbackAllPairs[fallbackAllPairCount++] = delayMs;
-                if (isPerf)
-                {
-                    fallbackPerfPairs[fallbackPerfPairCount++] = delayMs;
-                }
-            }
-
-            float medianPairMs = -1f;
-            if (biPerfPairCount > 0)
-            {
-                medianPairMs = ComputeMedianFromBuffer(biPerfPairs, biPerfPairCount);
-            }
-            else if (biAllPairCount > 0)
-            {
-                medianPairMs = ComputeMedianFromBuffer(biAllPairs, biAllPairCount);
-            }
-            else if (fallbackPerfPairCount > 0)
-            {
-                medianPairMs = ComputeMedianFromBuffer(fallbackPerfPairs, fallbackPerfPairCount);
-            }
-            else if (fallbackAllPairCount > 0)
-            {
-                medianPairMs = ComputeMedianFromBuffer(fallbackAllPairs, fallbackAllPairCount);
-            }
-
-            if (medianPairMs >= 0f)
-            {
-                _hasMeasuredNetworkDelay = true;
-                return (medianPairMs * 0.5f) / 1000f;
-            }
-
-            return 0f;
         }
 
         public int EvaluateRttSamplePure(int rawRttMs, int prevValidRttMs, int maxValidMs, int maxJumpMs)
@@ -3514,7 +2644,6 @@ namespace AppleteaSystems.StageSyncSystem
             float prevDelay = _networkDelay;
             _networkDelay = Mathf.Clamp((_rttMedianMs * 0.5f) / 1000f, 0f, 1.0f);
             _hasMeasuredNetworkDelay = true;
-            _lastLatencyRecalcTime = Time.time;
 
             if (wasGuardFallback || Mathf.Abs(_networkDelay - prevDelay) > 0.001f)
             {
@@ -3534,278 +2663,7 @@ namespace AppleteaSystems.StageSyncSystem
 
         public void UpdateNetworkDelay()
         {
-            if (_useRttDelayEstimator)
-            {
-                SampleRttNow();
-                return;
-            }
-            // 上演中かつ既に自分のオフセットが確定している既存プレイヤーは、上演終了まで遅延再計算・オフセット更新を保留する
-            if (_isStagePlaying && !_isWaitingForReady && _isStageOffsetLocked)
-            {
-                _hasPendingLatencyUpdate = true;
-                return;
-            }
-
-            _lastLatencyRecalcTime = Time.time;
-            float prevDelay = _networkDelay;
-            float prevShadowDelay = _shadowMethodADelaySeconds;
-            bool prevShadowConfident = _shadowMethodAConfident;
-            _networkDelay = Mathf.Clamp(GetServerDelaySeconds(), 0f, 1f);
-            ComputeMethodAForLocalPlayer();
-            bool activeChanged = _delayEstimatorMode == 1
-                ? (Mathf.Abs(_shadowMethodADelaySeconds - prevShadowDelay) > 0.001f || _shadowMethodAConfident != prevShadowConfident)
-                : (Mathf.Abs(_networkDelay - prevDelay) > 0.001f);
-
-            if (_isStagePlaying && !_isWaitingForReady)
-            {
-                // 上演中に途中参加したプレイヤー本人のみ、自身の初回遅延計測が完了した時点で一度だけオフセットを適用しロックする
-                bool readyToLock = _delayEstimatorMode == 1 ? _shadowMethodAValid : _hasMeasuredNetworkDelay;
-                if (readyToLock)
-                {
-                    _isStageOffsetLocked = true;
-                    if (activeChanged)
-                    {
-                        ApplyOffset();
-                    }
-                }
-            }
-            else
-            {
-                if (activeChanged)
-                {
-                    ApplyOffset();
-                }
-            }
-
-            if (_uiController != null)
-            {
-                _uiController.RefreshDelayStatusUI();
-            }
-        }
-
-        private void ComputeMethodAForLocalPlayer()
-        {
-            if (!Utilities.IsValid(Networking.LocalPlayer))
-            {
-                _shadowMethodAValid = false;
-                _shadowMethodAConfident = false;
-                return;
-            }
-            int localId = Networking.LocalPlayer.playerId;
-            int nowMs = Networking.GetServerTimeInMilliseconds();
-
-            int[] candOut = new int[3]; // [0]=count, [1]=minEdgeSamples, [2]=maxAgeMs
-            float[] iqrOut = new float[1];
-            float estMs = EstimatePlayerServerDelayMsInternal(localId, nowMs, candOut, iqrOut);
-
-            if (estMs >= 0f)
-            {
-                _shadowMethodADelaySeconds = Mathf.Clamp(estMs / 1000f, 0f, 1f);
-                _shadowMethodAValid = true;
-                _shadowMethodACandidateCount = candOut[0];
-                _shadowMethodAMinEdgeSamples = candOut[1];
-                _shadowMethodAAgeMs = candOut[2];
-                _shadowMethodAIqrMs = iqrOut[0];
-                _shadowMethodAConfident = EvaluateMethodAConfidencePure(
-                    _shadowMethodACandidateCount,
-                    _shadowMethodAMinEdgeSamples,
-                    _shadowMethodAIqrMs,
-                    _shadowMethodAAgeMs
-                );
-            }
-            else
-            {
-                _shadowMethodADelaySeconds = 0f;
-                _shadowMethodAValid = false;
-                _shadowMethodACandidateCount = 0;
-                _shadowMethodAMinEdgeSamples = 0;
-                _shadowMethodAAgeMs = 0;
-                _shadowMethodAIqrMs = 0f;
-                _shadowMethodAConfident = false;
-            }
-        }
-
-        public float EstimatePlayerServerDelayMs(int targetPlayerId)
-        {
-            if (targetPlayerId < 0) return -1f;
-            return EstimatePlayerServerDelayMsInternal(targetPlayerId, Networking.GetServerTimeInMilliseconds(), null, null);
-        }
-
-        private float EstimatePlayerServerDelayMsInternal(int targetId, int nowMs, int[] candOut, float[] iqrOut)
-        {
-            DataDictionary records = new DataDictionary();
-            DataDictionary edgeSamples = new DataDictionary();
-            DataDictionary edgeAges = new DataDictionary();
-
-            for (int i = 0; i < _knownPlayers.Count; i++)
-            {
-                int otherId = _knownPlayers[i].Int;
-                if (otherId == targetId) continue;
-                VRCPlayerApi otherPlayer = VRCPlayerApi.GetPlayerById(otherId);
-                if (!Utilities.IsValid(otherPlayer)) continue;
-
-                string undirKey = GetPairKey(targetId, otherId);
-                if (!_undirectedMedianDelays.TryGetValue(undirKey, TokenType.Int, out DataToken dTok)) continue;
-                if (!_undirectedMedianTimestamps.TryGetValue(undirKey, TokenType.Int, out DataToken tTok)) continue;
-                int age = ComputeServerDeltaMs(nowMs, tTok.Int);
-                if (age < -5000 || age > _methodAMaxSampleAgeMs) continue;
-
-                records.SetValue(otherId, dTok.Int);
-                edgeAges.SetValue(otherId, age);
-
-                int s1 = _directedMedianSampleCounts.TryGetValue($"{targetId}_{otherId}", TokenType.Int, out DataToken sc1) ? sc1.Int : 0;
-                int s2 = _directedMedianSampleCounts.TryGetValue($"{otherId}_{targetId}", TokenType.Int, out DataToken sc2) ? sc2.Int : 0;
-                edgeSamples.SetValue(otherId, Mathf.Min(s1 > 0 ? s1 : s2, s2 > 0 ? s2 : s1));
-            }
-
-            if (records.Count <= 0) return -1f;
-
-            DataList keys = records.GetKeys();
-            int keyCount = keys.Count;
-
-            if (keyCount >= 2)
-            {
-                int maxT = (keyCount * (keyCount - 1)) / 2;
-                int[] biAll = new int[maxT]; int biAllN = 0;
-                int[] fbPerf = new int[maxT]; int fbPerfN = 0;
-                int[] fbAll = new int[maxT]; int fbAllN = 0;
-                int minSamplesBi = 999, maxAgeBi = 0;
-                int minSamplesFbP = 999, maxAgeFbP = 0;
-                int minSamplesFbA = 999, maxAgeFbA = 0;
-
-                for (int x = keyCount - 1; x >= 0; x--)
-                {
-                    for (int y = x - 1; y >= 0; y--)
-                    {
-                        int px = keys[x].Int;
-                        int py = keys[y].Int;
-                        string xyKey = GetPairKey(px, py);
-                        if (!_undirectedMedianDelays.TryGetValue(xyKey, TokenType.Int, out DataToken xyTok)) continue;
-                        if (!_undirectedMedianTimestamps.TryGetValue(xyKey, TokenType.Int, out DataToken xyTimeTok)) continue;
-                        int xyAge = ComputeServerDeltaMs(nowMs, xyTimeTok.Int);
-                        if (xyAge < -5000 || xyAge > _methodAMaxSampleAgeMs) continue;
-
-                        int cand = Mathf.Max(0, (records[px].Int + records[py].Int - xyTok.Int) / 2);
-                        bool invPerf = _performerPlayerIds.Contains(px) || _performerPlayerIds.Contains(py);
-                        bool isBi = _directedMedianDelays.ContainsKey($"{targetId}_{px}") && _directedMedianDelays.ContainsKey($"{px}_{targetId}")
-                                 && _directedMedianDelays.ContainsKey($"{targetId}_{py}") && _directedMedianDelays.ContainsKey($"{py}_{targetId}")
-                                 && _directedMedianDelays.ContainsKey($"{px}_{py}") && _directedMedianDelays.ContainsKey($"{py}_{px}");
-
-                        int eMin = Mathf.Min(edgeSamples[px].Int, edgeSamples[py].Int);
-                        int eAge = Mathf.Max(xyAge, Mathf.Max(edgeAges[px].Int, edgeAges[py].Int));
-
-                        if (isBi)
-                        {
-                            biAll[biAllN++] = cand;
-                            if (eMin < minSamplesBi) minSamplesBi = eMin;
-                            if (eAge > maxAgeBi) maxAgeBi = eAge;
-                        }
-                        fbAll[fbAllN++] = cand;
-                        if (eMin < minSamplesFbA) minSamplesFbA = eMin;
-                        if (eAge > maxAgeFbA) maxAgeFbA = eAge;
-                        if (invPerf)
-                        {
-                            fbPerf[fbPerfN++] = cand;
-                            if (eMin < minSamplesFbP) minSamplesFbP = eMin;
-                            if (eAge > maxAgeFbP) maxAgeFbP = eAge;
-                        }
-                    }
-                }
-
-                if (biAllN > 0)
-                {
-                    if (candOut != null) { candOut[0] = biAllN; candOut[1] = minSamplesBi == 999 ? 0 : minSamplesBi; candOut[2] = maxAgeBi; }
-                    if (iqrOut != null) iqrOut[0] = ComputeIQRFromBuffer(biAll, biAllN);
-                    return ComputeMedianFromBuffer(biAll, biAllN);
-                }
-                if (fbPerfN > 0)
-                {
-                    if (candOut != null) { candOut[0] = fbPerfN; candOut[1] = minSamplesFbP == 999 ? 0 : minSamplesFbP; candOut[2] = maxAgeFbP; }
-                    if (iqrOut != null) iqrOut[0] = ComputeIQRFromBuffer(fbPerf, fbPerfN);
-                    return ComputeMedianFromBuffer(fbPerf, fbPerfN);
-                }
-                if (fbAllN > 0)
-                {
-                    if (candOut != null) { candOut[0] = fbAllN; candOut[1] = minSamplesFbA == 999 ? 0 : minSamplesFbA; candOut[2] = maxAgeFbA; }
-                    if (iqrOut != null) iqrOut[0] = ComputeIQRFromBuffer(fbAll, fbAllN);
-                    return ComputeMedianFromBuffer(fbAll, fbAllN);
-                }
-            }
-
-            int[] biP = new int[keyCount]; int biPN = 0;
-            int[] biA = new int[keyCount]; int biAN = 0;
-            int[] fbP = new int[keyCount]; int fbPN = 0;
-            int[] fbA = new int[keyCount]; int fbAN = 0;
-            int bestMinS = 999, bestMaxAge = 0;
-
-            for (int i = keyCount - 1; i >= 0; i--)
-            {
-                int oid = keys[i].Int;
-                int dMs = records[oid].Int;
-                bool isPerf = _performerPlayerIds.Contains(oid);
-                bool isBi = _directedMedianDelays.ContainsKey($"{targetId}_{oid}") && _directedMedianDelays.ContainsKey($"{oid}_{targetId}");
-                int s = edgeSamples[oid].Int;
-                int a = edgeAges[oid].Int;
-                if (s < bestMinS) bestMinS = s;
-                if (a > bestMaxAge) bestMaxAge = a;
-
-                if (isBi)
-                {
-                    biA[biAN++] = dMs;
-                    if (isPerf) biP[biPN++] = dMs;
-                }
-                fbA[fbAN++] = dMs;
-                if (isPerf) fbP[fbPN++] = dMs;
-            }
-
-            float pairMed = -1f;
-            int usedN = 0;
-            if (biPN > 0) { usedN = biPN; if (iqrOut != null) iqrOut[0] = ComputeIQRFromBuffer(biP, biPN) * 0.5f; pairMed = ComputeMedianFromBuffer(biP, biPN); }
-            else if (biAN > 0) { usedN = biAN; if (iqrOut != null) iqrOut[0] = ComputeIQRFromBuffer(biA, biAN) * 0.5f; pairMed = ComputeMedianFromBuffer(biA, biAN); }
-            else if (fbPN > 0) { usedN = fbPN; if (iqrOut != null) iqrOut[0] = ComputeIQRFromBuffer(fbP, fbPN) * 0.5f; pairMed = ComputeMedianFromBuffer(fbP, fbPN); }
-            else if (fbAN > 0) { usedN = fbAN; if (iqrOut != null) iqrOut[0] = ComputeIQRFromBuffer(fbA, fbAN) * 0.5f; pairMed = ComputeMedianFromBuffer(fbA, fbAN); }
-
-            if (pairMed >= 0f)
-            {
-                if (candOut != null) { candOut[0] = usedN; candOut[1] = bestMinS == 999 ? 0 : bestMinS; candOut[2] = bestMaxAge; }
-                return pairMed * 0.5f;
-            }
-            return -1f;
-        }
-
-        private void RemovePlayerFromDelayDictionaries(int leftId)
-        {
-            string pfx = $"{leftId}_";
-            string sfx = $"_{leftId}";
-            RemoveKeysForPlayer(_pairDelays, pfx, sfx);
-            RemoveKeysForPlayer(_directedPairDelays, pfx, sfx);
-            RemoveKeysForPlayer(_directedPairPrev1, pfx, sfx);
-            RemoveKeysForPlayer(_directedPairPrev2, pfx, sfx);
-            RemoveKeysForPlayer(_directedHistoryValues, pfx, sfx);
-            RemoveKeysForPlayer(_directedHistoryTimes, pfx, sfx);
-            RemoveKeysForPlayer(_directedMedianDelays, pfx, sfx);
-            RemoveKeysForPlayer(_directedMedianTimestamps, pfx, sfx);
-            RemoveKeysForPlayer(_directedMedianSampleCounts, pfx, sfx);
-            RemoveKeysForPlayer(_undirectedMedianDelays, pfx, sfx);
-            RemoveKeysForPlayer(_undirectedMedianTimestamps, pfx, sfx);
-            RemoveKeysForPlayer(_pairSkewMs, pfx, sfx);
-        }
-
-        private void RemoveKeysForPlayer(DataDictionary dict, string prefix, string suffix)
-        {
-            if (dict == null || dict.Count == 0) return;
-            DataList keys = dict.GetKeys();
-            for (int i = keys.Count - 1; i >= 0; i--)
-            {
-                if (keys[i].TokenType == TokenType.String)
-                {
-                    string k = keys[i].String;
-                    if (k.StartsWith(prefix) || k.EndsWith(suffix))
-                    {
-                        dict.Remove(k);
-                    }
-                }
-            }
+            SampleRttNow();
         }
 
         private void OnStagePlaybackEnded()
@@ -3830,10 +2688,6 @@ namespace AppleteaSystems.StageSyncSystem
             if (_isPerformer != _isInsidePerformerArea)
             {
                 _isPerformer = _isInsidePerformerArea;
-                if (_forcedPerformerBeaconActivatedInSession && !_isPerformer)
-                {
-                    _forcedPerformerBeaconRestoredAfterSession = true;
-                }
                 ApplyOffset();
                 ApplyPerformerObjects();
                 SyncLocalPerformerState();
@@ -3849,10 +2703,6 @@ namespace AppleteaSystems.StageSyncSystem
                 _postStageLatencyRecalcCount++;
                 UpdateNetworkDelay();
                 ApplyOffset();
-                if (HasActivePerformer())
-                {
-                    TriggerBeaconLatencyPing();
-                }
             }
             if (_useRttDelayEstimator)
             {
@@ -4633,20 +3483,6 @@ namespace AppleteaSystems.StageSyncSystem
         // 演者が不在の場合: 全員 0秒 (遅延計測・オフセット補正を省略)
         // Fallback 時 (Forced Fallback 有効、1人インスタンス、または未計測): 演者 +AudienceDelays / 観客 0秒
         // Operational 時: 演者 +(BaseSystemDelay + NetworkDelay) / 観客 -NetworkDelay
-        public void SetDelayEstimatorMode(int mode)
-        {
-            if (_isStagePlaying || _isWaitingForReady || _isLoadedStandby) return;
-            int clamped = mode == 1 ? 1 : 0;
-            if (_delayEstimatorMode == clamped) return;
-            _delayEstimatorMode = clamped;
-            UpdateNetworkDelay();
-            ApplyOffset();
-            if (_uiController != null)
-            {
-                _uiController.RefreshDelayStatusUI();
-            }
-        }
-
         private float GetOffsetSeconds()
         {
             if (!HasActivePerformer())
@@ -4665,33 +3501,15 @@ namespace AppleteaSystems.StageSyncSystem
                 }
                 return -_networkDelay;
             }
-            if (_delayEstimatorMode == 1)
-            {
-                if (IsCurrentlyUsingFallbackDelay() || !_shadowMethodAValid || !_shadowMethodAConfident)
-                {
-                    return _isPerformer ? (AudienceDelays / 1000f) : 0f;
-                }
-                return _isPerformer ? (BaseSystemDelay / 1000f) + _shadowMethodADelaySeconds : -_shadowMethodADelaySeconds;
-            }
             if (IsCurrentlyUsingFallbackDelay() || !_hasMeasuredNetworkDelay)
             {
-                return _isPerformer ? (AudienceDelays / 1000f) : 0f;
+                return _isPerformer ? (Mathf.Clamp(AudienceDelays, 0, 1000) / 1000f) : 0f;
             }
             if (_isPerformer)
             {
-                return (BaseSystemDelay / 1000f) + _networkDelay;
+                return ComputeClampedPerformerOffsetSecondsPure(BaseSystemDelay, _performerHumanOffsetMs, _networkDelay);
             }
             return -_networkDelay;
-        }
-
-        private float GetShadowMethodAOffsetSeconds()
-        {
-            if (!HasActivePerformer()) return 0f;
-            if (IsCurrentlyUsingFallbackDelay() || !_shadowMethodAValid || !_shadowMethodAConfident)
-            {
-                return _isPerformer ? (AudienceDelays / 1000f) : 0f;
-            }
-            return _isPerformer ? (BaseSystemDelay / 1000f) + _shadowMethodADelaySeconds : -_shadowMethodADelaySeconds;
         }
 
         // ミリ秒単位のオフセット計算
