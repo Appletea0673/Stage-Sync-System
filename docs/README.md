@@ -26,6 +26,7 @@
 | [27_PHASE0_1_TEST_ANALYSIS_REPORT.md](27_PHASE0_1_TEST_ANALYSIS_REPORT.md) | Phase 0 / Phase 1 テスト解析報告書（No.26 実機検証結果） |
 | [28_PHASE2_IMPLEMENTATION_AND_TEST_PLAN.md](28_PHASE2_IMPLEMENTATION_AND_TEST_PLAN.md) | Phase 2 実装仕様 ＆ 実機テスト計画書（RTT 適用切替・M1 安定リリース） |
 | [29_PHASE2_PRELIMINARY_TEST_ANALYSIS_REPORT.md](29_PHASE2_PRELIMINARY_TEST_ANALYSIS_REPORT.md) | Test 2-1〜2-3 テスト解析報告書（5P 再現性 ＋ 途中参加回収 ＋ ビルド状態判定） |
+| [30_V3_0_PROMOTION_ACCURACY_SUMMARY.md](30_V3_0_PROMOTION_ACCURACY_SUMMARY.md) | Stage Sync System v3.0 同期精度改善サマリー（プロモーション・告知用資料） |
 
 ## Archived Documents (`docs/archive/`)
 
