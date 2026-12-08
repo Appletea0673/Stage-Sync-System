@@ -17,6 +17,12 @@
 | [18_RUNTIME_DELAY_TEST_RUNBOOK.md](18_RUNTIME_DELAY_TEST_RUNBOOK.md) | ランタイム遅延実測・自動ローテーション 厳密手順書（Exp-0〜Exp-4） |
 | [19_MULTI_PERFORMER_SYNC_TEST_DESIGN.md](19_MULTI_PERFORMER_SYNC_TEST_DESIGN.md) | 多数演者（10人以上）同時同期テスト 設計書（MP-1〜MP-5） |
 | [20_DELAY_MEASUREMENT_ANALYSIS_REPORT.md](20_DELAY_MEASUREMENT_ANALYSIS_REPORT.md) | 遅延実測データ分析・最適遅延計算実装 報告書（Test 1〜4 ＋ 大人数テスト） |
+| [21_UNDOCUMENTED_API_AUDIT_PLAN.md](21_UNDOCUMENTED_API_AUDIT_PLAN.md) | VRChat 未記載 API 洗い出し計画（5段階手順・台帳化） |
+| [22_RTT_DELAY_TRANSITION_SPEC.md](22_RTT_DELAY_TRANSITION_SPEC.md) | RTT 方式への遅延計算転換仕様（影モード・ガード・完了条件） |
+| [23_AUDIENCE_STAGGERED_START_DESIGN.md](23_AUDIENCE_STAGGERED_START_DESIGN.md) | 観客側マイナスシーク置換設計（演者ノータイム開始＋観客順次開始） |
+| [24_CROWD_CORRECTION_TEST_PLAN.md](24_CROWD_CORRECTION_TEST_PLAN.md) | 群衆補正テスト計画（T1〜T5・採否基準・中止条件） |
+| [25_ROADMAP.md](25_ROADMAP.md) | 全体ロードマップ（No.21〜24 実施計画・M1〜M3） |
+| [26_PHASE0_1_IMPLEMENTATION_AND_TEST_PLAN.md](26_PHASE0_1_IMPLEMENTATION_AND_TEST_PLAN.md) | Phase 0 / Phase 1 実装詳細 ＆ 次回テスト手順・計画書 |
 
 ## Archived Documents (`docs/archive/`)
 

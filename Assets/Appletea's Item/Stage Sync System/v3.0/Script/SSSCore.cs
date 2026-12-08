@@ -111,6 +111,9 @@ namespace AppleteaSystems.StageSyncSystem
         bool _stageStartedInFallback = false;
 
         [UdonSynced]
+        int _stageRepPerformerOffsetMs = 0;
+
+        [UdonSynced]
         int _beaconPlayerId0 = -1;
 
         [UdonSynced]
@@ -195,6 +198,27 @@ namespace AppleteaSystems.StageSyncSystem
         [SerializeField] int _methodAMaxSampleAgeMs = 60000;
         [SerializeField] float _methodAMaxIqrMs = 60f;
         [SerializeField] int _methodAMinDirectedSamples = 3;
+
+        [Header("Audience Staggered Start (No.23)")]
+        [SerializeField] bool _enableAudienceStaggeredStart = true;
+        [SerializeField] int _repPerformerOffsetMode = 0; // 0 = Max (Provisional), 1 = Median
+        [SerializeField] int _repPerformerOffsetCapMs = 1000;
+        [SerializeField] float _verifySeekDelaySeconds = 1.75f;
+        [SerializeField] float _verifySeekAudienceLateThresholdSec = 0.100f;
+        [SerializeField] float _verifySeekAudienceEarlyThresholdSec = 0.050f;
+        [SerializeField] float _verifySeekPerformerThresholdSec = 0.250f;
+
+        DataDictionary _performerReportedOffsetsMs = new DataDictionary();
+        bool _isWaitingForStaggeredStart = false;
+        int _staggeredStartSessionId = -1;
+        int _verifySeekSessionId = -1;
+        int _localStageRepPerformerOffsetMs = 0;
+        int _lastStaggeredWaitMs = 0;
+        bool _lastStartWasSeekJoin = false;
+        float _localResumeRealtime = 0f;
+        int _localResumeSeq = 0;
+        float _lastVerifySeekDiffMs = 0f;
+        bool _lastVerifySeekDidSeek = false;
 
         const int DirectedHistoryCapacity = 9;
         DataDictionary _directedHistoryValues = new DataDictionary();
@@ -591,6 +615,15 @@ namespace AppleteaSystems.StageSyncSystem
         public int RejectedLatencyRpcCount => _rejectedLatencyRpcCount;
         public int LocalBeaconPingSentCount => _localBeaconPingSentCount;
         public int LocalBeaconRelaySentCount => _localBeaconRelaySentCount;
+        public bool EnableAudienceStaggeredStart => _enableAudienceStaggeredStart;
+        public int StageRepPerformerOffsetMs => _enableAudienceStaggeredStart ? (_localStageRepPerformerOffsetMs > 0 ? _localStageRepPerformerOffsetMs : _stageRepPerformerOffsetMs) : 0;
+        public bool IsWaitingForStaggeredStart => _isWaitingForStaggeredStart;
+        public int LastStaggeredWaitMs => _lastStaggeredWaitMs;
+        public bool LastStartWasSeekJoin => _lastStartWasSeekJoin;
+        public float LocalResumeRealtime => _localResumeRealtime;
+        public int LocalResumeSeq => _localResumeSeq;
+        public float LastVerifySeekDiffMs => _lastVerifySeekDiffMs;
+        public bool LastVerifySeekDidSeek => _lastVerifySeekDidSeek;
         public int RecentSampleSeq => _recentSampleSeq;
         public int RecentSampleRingCapacity => RecentSampleRingSize;
         public int GetRecentSampleServerTime(int slot) => (slot >= 0 && slot < RecentSampleRingSize) ? _recentSampleServerTime[slot] : 0;
@@ -749,6 +782,7 @@ namespace AppleteaSystems.StageSyncSystem
                 RemoveFromList(_readyPlayerIds, leftId);
                 RemoveFromList(_failedPlayerIds, leftId);
                 RemovePlayerFromDelayDictionaries(leftId);
+                _performerReportedOffsetsMs.Remove(leftId);
             }
 
             if (_isStagePlaying && !_isWaitingForReady && _isStageOffsetLocked)
@@ -803,11 +837,34 @@ namespace AppleteaSystems.StageSyncSystem
                 // 既に現在のセッションを再生中の既存プレイヤーは、途中参加者入室時のシリアライズで再同期しないように保護
                 if (_localStartedSessionId != _playbackSessionId)
                 {
+                    _localStageRepPerformerOffsetMs = _stageRepPerformerOffsetMs;
                     ApplyOffset();
                     if (IsVideoPlayerPlaying())
                     {
                         _localStartedSessionId = _playbackSessionId;
-                        SyncActiveDirection(true);
+                        if (_enableAudienceStaggeredStart && HasActivePerformer() && !_isPerformer && _stageStartServerTime != 0)
+                        {
+                            int localOffMs = Mathf.RoundToInt(GetOffsetSeconds() * 1000f);
+                            int waitMs = ComputeAudienceStaggeredWaitMsPure(Networking.GetServerTimeInMilliseconds(), _stageStartServerTime, _localStageRepPerformerOffsetMs, localOffMs);
+                            _lastStaggeredWaitMs = waitMs;
+                            if (waitMs > 5)
+                            {
+                                _isWaitingForStaggeredStart = true;
+                                _staggeredStartSessionId = _playbackSessionId;
+                                MuteVideoPlayerForLoading();
+                                PauseLocalVideoPlayerAtZero();
+                                SendCustomEventDelayedSeconds(nameof(OnAudienceStaggeredStart), waitMs / 1000f);
+                            }
+                            else
+                            {
+                                _lastStartWasSeekJoin = true;
+                                ExecuteLocalStagePlaybackStart(true);
+                            }
+                        }
+                        else
+                        {
+                            SyncActiveDirection(true);
+                        }
                     }
                 }
             }
@@ -962,13 +1019,16 @@ namespace AppleteaSystems.StageSyncSystem
 
         public override void OnVideoStart()
         {
-            if (_isWaitingForReady || _isLoadedStandby)
+            if (_isWaitingForReady || _isLoadedStandby || _isWaitingForStaggeredStart)
             {
-                if (_isWaitingForCooldownLoad || !IsCurrentDirectionTrackLoaded())
+                if (_isWaitingForReady || _isLoadedStandby)
                 {
-                    // 直前に押した別演出の非同期URL解決が遅れて完了した場合は即座に停止して破棄する
-                    StopLocalVideoPlayer();
-                    return;
+                    if (_isWaitingForCooldownLoad || !IsCurrentDirectionTrackLoaded())
+                    {
+                        // 直前に押した別演出の非同期URL解決が遅れて完了した場合は即座に停止して破棄する
+                        StopLocalVideoPlayer();
+                        return;
+                    }
                 }
                 MuteVideoPlayerForLoading();
                 PauseLocalVideoPlayerAtZero();
@@ -976,7 +1036,7 @@ namespace AppleteaSystems.StageSyncSystem
                 {
                     ReportLocalPlayerReady();
                 }
-                else
+                else if (_isLoadedStandby && !_enableAudienceStaggeredStart)
                 {
                     PreSeekPausedPlayerForStageStart();
                 }
@@ -1005,7 +1065,7 @@ namespace AppleteaSystems.StageSyncSystem
 
         public override void OnVideoPlay()
         {
-            if (_isWaitingForReady || _isLoadedStandby)
+            if (_isWaitingForReady || _isLoadedStandby || _isWaitingForStaggeredStart)
             {
                 PauseLocalVideoPlayerAtZero();
                 return;
@@ -1215,6 +1275,89 @@ namespace AppleteaSystems.StageSyncSystem
             int localId = Networking.LocalPlayer.playerId;
             UpdatePerformerIdList(localId, _isPerformer);
             SendCustomNetworkEvent(NetworkEventTarget.All, nameof(NetUpdatePerformerState), localId, _isPerformer);
+            if (_isPerformer && !_isStagePlaying)
+            {
+                ReportLocalPerformerOffsetToOwner();
+            }
+        }
+
+        private void ReportLocalPerformerOffsetToOwner()
+        {
+            if (_isStagePlaying || !_isPerformer || !Utilities.IsValid(Networking.LocalPlayer)) return;
+            int offMs = Mathf.Clamp(Mathf.RoundToInt(GetOffsetSeconds() * 1000f), 0, _repPerformerOffsetCapMs);
+            _performerReportedOffsetsMs.SetValue(Networking.LocalPlayer.playerId, offMs);
+            SendCustomNetworkEvent(NetworkEventTarget.Owner, nameof(NetReportPerformerOffset), offMs);
+        }
+
+        [NetworkCallable(100)]
+        public void NetReportPerformerOffset(int offsetMs)
+        {
+            if (_isStagePlaying) return;
+            if (!Utilities.IsValid(NetworkCalling.CallingPlayer)) return;
+            int pid = NetworkCalling.CallingPlayer.playerId;
+            int clamped = Mathf.Clamp(offsetMs, 0, _repPerformerOffsetCapMs);
+            _performerReportedOffsetsMs.SetValue(pid, clamped);
+        }
+
+        private int AggregateRepresentativePerformerOffsetMs()
+        {
+            if (!HasActivePerformer()) return 0;
+            int localId = Utilities.IsValid(Networking.LocalPlayer) ? Networking.LocalPlayer.playerId : -1;
+            int cap = (_performerPlayerIds != null ? _performerPlayerIds.Count : 0) + (_isPerformer ? 1 : 0);
+            if (cap <= 0) return 0;
+
+            int[] buf = new int[cap];
+            int n = 0;
+            if (_performerPlayerIds != null)
+            {
+                for (int i = 0; i < _performerPlayerIds.Count; i++)
+                {
+                    int pid = _performerPlayerIds[i].Int;
+                    if (pid == localId && _isPerformer) continue;
+                    int valMs = _performerReportedOffsetsMs.TryGetValue(pid, TokenType.Int, out DataToken tok) ? tok.Int : AudienceDelays;
+                    buf[n++] = valMs;
+                }
+            }
+            if (_isPerformer)
+            {
+                buf[n++] = Mathf.RoundToInt(GetOffsetSeconds() * 1000f);
+            }
+            return ComputeRepresentativePerformerOffsetMsPure(buf, n, _repPerformerOffsetMode, _repPerformerOffsetCapMs);
+        }
+
+        public int ComputeRepresentativePerformerOffsetMsPure(int[] offsetsMs, int count, int mode, int capMs)
+        {
+            if (offsetsMs == null || count <= 0) return 0;
+            int[] clamped = new int[count];
+            int maxVal = 0;
+            for (int i = 0; i < count; i++)
+            {
+                int v = Mathf.Clamp(offsetsMs[i], 0, capMs);
+                clamped[i] = v;
+                if (i == 0 || v > maxVal) maxVal = v;
+            }
+            if (mode == 1)
+            {
+                return Mathf.RoundToInt(ComputeMedianFromBuffer(clamped, count));
+            }
+            return maxVal;
+        }
+
+        public int ComputeAudienceStaggeredWaitMsPure(int nowServerMs, int perfStartServerMs, int repPerformerOffsetMs, int localAudienceOffsetMs)
+        {
+            int elapsedMs = ComputeServerDeltaMs(nowServerMs, perfStartServerMs);
+            int audienceDelayMs = Mathf.Max(0, repPerformerOffsetMs - localAudienceOffsetMs);
+            return audienceDelayMs - elapsedMs;
+        }
+
+        public bool ShouldTriggerVerifySeekPure(bool isPerformer, float diffSec, float frameDeltaSec, float audLateThrSec, float audEarlyThrSec, float perfThrSec)
+        {
+            if (isPerformer)
+            {
+                return perfThrSec > 0f && Mathf.Abs(diffSec) > perfThrSec;
+            }
+            float lateThr = Mathf.Max(audLateThrSec, 3f * Mathf.Clamp(frameDeltaSec, 0.005f, 0.1f));
+            return (diffSec < -lateThr) || (diffSec > audEarlyThrSec);
         }
 
         [NetworkCallable(100)]
@@ -1237,12 +1380,13 @@ namespace AppleteaSystems.StageSyncSystem
             else
             {
                 RemoveFromList(_performerPlayerIds, playerId);
+                _performerReportedOffsetsMs.Remove(playerId);
             }
 
             bool hasPerformer = _performerPlayerIds.Count > 0;
-            if (!hadPerformer && hasPerformer)
+            if (!hadPerformer && hasPerformer && !_isStagePlaying)
             {
-                // 演者が0人→1人以上になったタイミングで双方向Pingによる遅延計測を実行
+                // 演者が0人→1人以上になったタイミングで双方向Pingによる遅延計測を実行（上演中は禁止）
                 RequestLatencyUpdate();
             }
 
@@ -1307,6 +1451,10 @@ namespace AppleteaSystems.StageSyncSystem
             _forcedPerformerBeaconRestoredAfterSession = false;
             _avProErrorCountInSession = 0;
             _hasFallenBackInSession = false;
+            _isWaitingForStaggeredStart = false;
+            _staggeredStartSessionId = -1;
+            _verifySeekSessionId = -1;
+            _localStageRepPerformerOffsetMs = 0;
 
             Debug.Log($"[SSS-Lifecycle] BeginLoading | Session={sessionId} | Object={objectIndex}");
 
@@ -1631,6 +1779,10 @@ namespace AppleteaSystems.StageSyncSystem
                 _isPerformer,
                 Networking.GetServerTimeInMilliseconds()
             );
+            if (_isPerformer && !_isStagePlaying)
+            {
+                ReportLocalPerformerOffsetToOwner();
+            }
         }
 
         private void ReportLocalPlayerError()
@@ -1960,7 +2112,14 @@ namespace AppleteaSystems.StageSyncSystem
 
             ApplyForcedPerformerBeaconModeIfNeeded();
             ApplyOffset();
-            PreSeekPausedPlayerForStageStart();
+            if (_isPerformer && !_isStagePlaying)
+            {
+                ReportLocalPerformerOffsetToOwner();
+            }
+            if (!_enableAudienceStaggeredStart)
+            {
+                PreSeekPausedPlayerForStageStart();
+            }
 
             if (_uiController != null)
             {
@@ -2004,6 +2163,8 @@ namespace AppleteaSystems.StageSyncSystem
             _pendingForceLaunchSessionId = -1;
             _stageStartServerTime = Networking.GetServerTimeInMilliseconds();
             _stageStartedInFallback = _useFallbackDelay || (VRCPlayerApi.GetPlayerCount() < 2) || (HasActivePerformer() && !_hasMeasuredNetworkDelay);
+            _stageRepPerformerOffsetMs = _enableAudienceStaggeredStart ? AggregateRepresentativePerformerOffsetMs() : 0;
+            _localStageRepPerformerOffsetMs = _stageRepPerformerOffsetMs;
             RequestSerialization();
 
 #if SSS_YAMAPLAYER
@@ -2054,7 +2215,8 @@ namespace AppleteaSystems.StageSyncSystem
                 _playbackSessionId,
                 _playingObjectIndex,
                 _stageStartServerTime,
-                _stageStartedInFallback
+                _stageStartedInFallback,
+                _stageRepPerformerOffsetMs
             );
         }
 
@@ -2251,12 +2413,12 @@ namespace AppleteaSystems.StageSyncSystem
         }
 
         [NetworkCallable(100)]
-        public void NetStartStagePlayback(int sessionId, int objectIndex, int startServerTime, bool startedInFallback)
+        public void NetStartStagePlayback(int sessionId, int objectIndex, int startServerTime, bool startedInFallback, int repPerformerOffsetMs)
         {
             // 直前に押した古いセッションの再生開始イベントが遅れて到着した場合は無視する
             if (sessionId != _playbackSessionId) return;
             if (_localStartedSessionId == sessionId) return;
-            LogStructuredEvent("NetStartPlayback", $"sessionId={sessionId} obj={objectIndex} startMs={startServerTime} fb={startedInFallback}");
+            LogStructuredEvent("NetStartPlayback", $"sessionId={sessionId} obj={objectIndex} startMs={startServerTime} fb={startedInFallback} oRep={repPerformerOffsetMs}");
             _localStartedSessionId = sessionId;
 
             _isWaitingForCooldownLoad = false;
@@ -2267,10 +2429,16 @@ namespace AppleteaSystems.StageSyncSystem
             _playingObjectIndex = objectIndex;
             _stageStartServerTime = startServerTime;
             _stageStartedInFallback = startedInFallback;
+            _localStageRepPerformerOffsetMs = repPerformerOffsetMs;
             _isWaitingForReady = false;
             _isLoadedStandby = false;
             _isStagePlaying = true;
             _isStageOffsetLocked = true;
+            _isWaitingForStaggeredStart = false;
+            _staggeredStartSessionId = -1;
+            _verifySeekSessionId = -1;
+            _lastStaggeredWaitMs = 0;
+            _lastStartWasSeekJoin = false;
 
             ApplyForcedPerformerBeaconModeIfNeeded();
 
@@ -2285,24 +2453,34 @@ namespace AppleteaSystems.StageSyncSystem
             // まだyt-dlp解決中またはリトライ待ちのプレイヤーは、旧動画の誤再生や先行発火を防ぐため OnVideoStart 時点で同時に開始する。
             if (IsVideoPlayerPlaying() || _localReadySessionId == sessionId)
             {
-                RestoreVideoPlayerVolume();
-#if SSS_IWASYNC
-                if (IsUsingIwaSync())
+                if (_enableAudienceStaggeredStart && HasActivePerformer() && !_isPerformer)
                 {
-                    if (Iwasync_core.paused)
+                    int localOffMs = Mathf.RoundToInt(GetOffsetSeconds() * 1000f);
+                    int waitMs = ComputeAudienceStaggeredWaitMsPure(Networking.GetServerTimeInMilliseconds(), startServerTime, repPerformerOffsetMs, localOffMs);
+                    _lastStaggeredWaitMs = waitMs;
+                    if (waitMs > 5)
                     {
-                        Iwasync_core.Play();
+                        _isWaitingForStaggeredStart = true;
+                        _staggeredStartSessionId = sessionId;
+                        MuteVideoPlayerForLoading();
+                        PauseLocalVideoPlayerAtZero();
+                        Debug.Log($"[SSS-Start] Session={sessionId} Role=Aud Mode=StaggeredWait oRepMs={repPerformerOffsetMs} oLocalMs={localOffMs} WaitMs={waitMs}");
+                        SendCustomEventDelayedSeconds(nameof(OnAudienceStaggeredStart), waitMs / 1000f);
+                    }
+                    else
+                    {
+                        _lastStartWasSeekJoin = true;
+                        Debug.Log($"[SSS-Start] Session={sessionId} Role=Aud Mode=SeekJoin oRepMs={repPerformerOffsetMs} oLocalMs={localOffMs} WaitMs={waitMs}");
+                        ExecuteLocalStagePlaybackStart(true);
                     }
                 }
                 else
                 {
-                    ResumeLocalVideoPlayer();
+                    int elapsedMs = ComputeServerDeltaMs(Networking.GetServerTimeInMilliseconds(), startServerTime);
+                    bool needSeek = !_enableAudienceStaggeredStart || (elapsedMs > 100);
+                    Debug.Log($"[SSS-Start] Session={sessionId} Role={(_isPerformer ? "Perf" : "Aud")} Mode={(_enableAudienceStaggeredStart ? "PerfNoWait" : "Legacy")} oRepMs={repPerformerOffsetMs} oLocalMs={Mathf.RoundToInt(GetOffsetSeconds() * 1000f)} WaitMs=0");
+                    ExecuteLocalStagePlaybackStart(needSeek);
                 }
-#else
-                ResumeLocalVideoPlayer();
-#endif
-                SeekLocalVideoToCurrentStageTime();
-                SyncActiveDirection(true);
             }
             else
             {
@@ -2319,6 +2497,81 @@ namespace AppleteaSystems.StageSyncSystem
             {
                 _performerUIController.OnStagePlaybackStarted(objectIndex, sessionId);
             }
+        }
+
+        public void OnAudienceStaggeredStart()
+        {
+            if (!_isStagePlaying || !_isWaitingForStaggeredStart || _staggeredStartSessionId != _playbackSessionId) return;
+            _isWaitingForStaggeredStart = false;
+            ExecuteLocalStagePlaybackStart(false);
+        }
+
+        private void ExecuteLocalStagePlaybackStart(bool seekToTarget)
+        {
+            RestoreVideoPlayerVolume();
+            _localResumeRealtime = Time.realtimeSinceStartup;
+            _localResumeSeq++;
+#if SSS_IWASYNC
+            if (IsUsingIwaSync())
+            {
+                if (Iwasync_core.paused)
+                {
+                    Iwasync_core.Play();
+                }
+            }
+            else
+            {
+                ResumeLocalVideoPlayer();
+            }
+#else
+            ResumeLocalVideoPlayer();
+#endif
+            if (seekToTarget)
+            {
+                SeekLocalVideoToCurrentStageTime();
+            }
+            SyncActiveDirection(true);
+
+            if (_enableAudienceStaggeredStart && _verifySeekDelaySeconds > 0.2f)
+            {
+                _verifySeekSessionId = _playbackSessionId;
+                SendCustomEventDelayedSeconds(nameof(VerifyPostStartVideoSync), _verifySeekDelaySeconds);
+            }
+        }
+
+        public void VerifyPostStartVideoSync()
+        {
+            if (!_isStagePlaying || _isWaitingForStaggeredStart || _verifySeekSessionId != _playbackSessionId) return;
+            _verifySeekSessionId = -1;
+            if (!IsVideoPlayerPlaying()) return;
+
+            float videoTime = GetCurrentVideoTime();
+            float targetTime = GetTargetStageVideoTime();
+            float diffSec = videoTime - targetTime;
+            float duration = DebugVideoDuration;
+            if (DebugIsVideoLooping && duration > 0.5f && !float.IsInfinity(duration))
+            {
+                float half = duration * 0.5f;
+                while (diffSec > half) diffSec -= duration;
+                while (diffSec < -half) diffSec += duration;
+            }
+
+            bool shouldSeek = ShouldTriggerVerifySeekPure(
+                _isPerformer,
+                diffSec,
+                Time.deltaTime,
+                _verifySeekAudienceLateThresholdSec,
+                _verifySeekAudienceEarlyThresholdSec,
+                _verifySeekPerformerThresholdSec
+            );
+            _lastVerifySeekDiffMs = diffSec * 1000f;
+            _lastVerifySeekDidSeek = shouldSeek;
+            if (shouldSeek)
+            {
+                SeekLocalVideoToCurrentStageTime();
+                SyncTimelineToTargetStageTime();
+            }
+            Debug.Log($"[SSS-VerifySeek] Session={_playbackSessionId} Role={(_isPerformer ? "Perf" : "Aud")} DiffMs={_lastVerifySeekDiffMs:F1} DidSeek={shouldSeek} VideoT={videoTime * 1000f:F0} TargetT={targetTime * 1000f:F0} FrameMs={Time.deltaTime * 1000f:F1}");
         }
 
         #endregion
@@ -3331,6 +3584,14 @@ namespace AppleteaSystems.StageSyncSystem
             _isWaitingForCooldownLoad = false;
             _pendingLoadSessionId = -1;
             _isStageOffsetLocked = false;
+            _isWaitingForStaggeredStart = false;
+            _staggeredStartSessionId = -1;
+            _verifySeekSessionId = -1;
+            _localStageRepPerformerOffsetMs = 0;
+            if (Networking.IsOwner(gameObject))
+            {
+                _stageRepPerformerOffsetMs = 0;
+            }
             if (_uiController != null)
             {
                 _uiController.SetSettingsLocked(false);
@@ -3859,8 +4120,26 @@ namespace AppleteaSystems.StageSyncSystem
         {
             if (!_isStagePlaying || _stageStartServerTime == 0) return GetCurrentVideoTime();
 
-            float elapsedSeconds = (Networking.GetServerTimeInMilliseconds() - _stageStartServerTime) / 1000f;
-            float targetTime = Mathf.Max(0f, elapsedSeconds + GetOffsetSeconds());
+            float elapsedSeconds = ComputeServerDeltaMs(Networking.GetServerTimeInMilliseconds(), _stageStartServerTime) / 1000f;
+            float targetTime;
+            if (_enableAudienceStaggeredStart && HasActivePerformer())
+            {
+                if (_isPerformer)
+                {
+                    targetTime = Mathf.Max(0f, elapsedSeconds);
+                }
+                else
+                {
+                    int repMs = StageRepPerformerOffsetMs;
+                    int audMs = Mathf.RoundToInt(GetOffsetSeconds() * 1000f);
+                    float audDelaySec = Mathf.Max(0f, (repMs - audMs) / 1000f);
+                    targetTime = Mathf.Max(0f, elapsedSeconds - audDelaySec);
+                }
+            }
+            else
+            {
+                targetTime = Mathf.Max(0f, elapsedSeconds + GetOffsetSeconds());
+            }
 
             return ClampStageVideoTime(targetTime);
         }
@@ -4182,6 +4461,23 @@ namespace AppleteaSystems.StageSyncSystem
             if (IsUsingYamaPlayer())
             {
                 float targetDelay = GetOffsetSeconds();
+                if (_enableAudienceStaggeredStart && HasActivePerformer())
+                {
+                    if (_isPerformer)
+                    {
+                        targetDelay = 0f;
+                    }
+                    else if (_isStagePlaying && _stageStartServerTime != 0)
+                    {
+                        int repMs = StageRepPerformerOffsetMs;
+                        int audMs = Mathf.RoundToInt(targetDelay * 1000f);
+                        targetDelay = -Mathf.Max(0f, (repMs - audMs) / 1000f);
+                    }
+                    else
+                    {
+                        targetDelay = 0f;
+                    }
+                }
                 if (Mathf.Abs(YamaPlayer_controller.LocalDelay - targetDelay) > 0.0005f)
                 {
                     YamaPlayer_controller.LocalDelay = targetDelay;
@@ -4192,6 +4488,21 @@ namespace AppleteaSystems.StageSyncSystem
             if (IsUsingIwaSync())
             {
                 int targetOffset = GetOffsetTime();
+                if (_enableAudienceStaggeredStart && HasActivePerformer())
+                {
+                    if (_isPerformer)
+                    {
+                        targetOffset = 0;
+                    }
+                    else if (_isStagePlaying && _stageStartServerTime != 0)
+                    {
+                        targetOffset = -Mathf.Max(0, StageRepPerformerOffsetMs - targetOffset);
+                    }
+                    else
+                    {
+                        targetOffset = 0;
+                    }
+                }
                 if (Iwasync_core.offsetTime != targetOffset)
                 {
                     Iwasync_core.offsetTime = targetOffset;

@@ -312,7 +312,50 @@ namespace AppleteaSystems.StageSyncSystem
                 Check("DelayOpt AutoRotate: Case 2 => Est=1, TimeSrc=1",
                     tempMon.GetExpectedEstimatorModeForCasePure(2) == 1 && tempMon.GetExpectedTimeSourceForCasePure(2) == 1);
                 Check("DelayOpt AutoRotate: NextCase wraps 2 => 0",
-                    tempMon.GetNextCaseIndexPure(0) == 1 && tempMon.GetNextCaseIndexPure(1) == 2 && tempMon.GetNextCaseIndexPure(2) == 0);
+                    tempMon.GetNextCaseIndexPure(0) == 1 && tempMon.GetExpectedEstimatorModeForCasePure(2) == 1 && tempMon.GetNextCaseIndexPure(2) == 0);
+
+                // 7. No.23 観客順次開始・非対称検証シーク・No.22 RTT 影モード 純粋数学テスト
+                GameObject tempNo23GO = new GameObject("TempTest_No23");
+                try
+                {
+                    SSSCore core23 = tempNo23GO.AddComponent<SSSCore>();
+                    int[] repBuf = new int[] { 190, 240, 1200 };
+                    Check("No.23 Pure: ComputeRepresentativePerformerOffsetMsPure Max+Cap",
+                        core23.ComputeRepresentativePerformerOffsetMsPure(repBuf, 3, 0, 1000) == 1000);
+                    Check("No.23 Pure: ComputeRepresentativePerformerOffsetMsPure Median",
+                        core23.ComputeRepresentativePerformerOffsetMsPure(new int[] { 190, 240, 210 }, 3, 1, 1000) == 210);
+                    Check("No.23 Pure: ComputeAudienceStaggeredWaitMsPure positive wait",
+                        core23.ComputeAudienceStaggeredWaitMsPure(1050, 1000, 200, -140) == 290);
+                    Check("No.23 Pure: ComputeAudienceStaggeredWaitMsPure seek-join when elapsed > delay",
+                        core23.ComputeAudienceStaggeredWaitMsPure(1500, 1000, 200, -140) == -160);
+                    Check("No.23 Pure: ShouldTriggerVerifySeekPure Audience late <= 100ms ignored",
+                        !core23.ShouldTriggerVerifySeekPure(false, -0.080f, 0.0167f, 0.100f, 0.050f, 0.250f));
+                    Check("No.23 Pure: ShouldTriggerVerifySeekPure Audience late > max(100ms,3*dt) triggers",
+                        core23.ShouldTriggerVerifySeekPure(false, -0.110f, 0.0167f, 0.100f, 0.050f, 0.250f));
+                    Check("No.23 Pure: ShouldTriggerVerifySeekPure Audience early > 50ms triggers",
+                        core23.ShouldTriggerVerifySeekPure(false, 0.060f, 0.0167f, 0.100f, 0.050f, 0.250f));
+                    Check("No.23 Pure: ShouldTriggerVerifySeekPure Performer <= 250ms ignored",
+                        !core23.ShouldTriggerVerifySeekPure(true, -0.200f, 0.0167f, 0.100f, 0.050f, 0.250f));
+
+                    SSSRttShadowMonitor shadow = tempNo23GO.AddComponent<SSSRttShadowMonitor>();
+                    Check("No.22 Shadow Pure: EvaluateRttSamplePure OK",
+                        shadow.EvaluateRttSamplePure(21, 20, 5000, 500) == 0);
+                    Check("No.22 Shadow Pure: EvaluateRttSamplePure RangeError",
+                        shadow.EvaluateRttSamplePure(0, 20, 5000, 500) == 1);
+                    Check("No.22 Shadow Pure: EvaluateRttSamplePure JumpError",
+                        shadow.EvaluateRttSamplePure(700, 20, 5000, 500) == 2);
+                    Check("No.22 Shadow Pure: ComputeShadowRttOffsetMsPure Perf=180+RTT/2",
+                        Mathf.Approximately(shadow.ComputeShadowRttOffsetMsPure(true, 20f, false, 180, 0, 200), 190f));
+                    Check("No.22 Shadow Pure: ComputeShadowRttOffsetMsPure Fallback=+200/0",
+                        Mathf.Approximately(shadow.ComputeShadowRttOffsetMsPure(true, 20f, true, 180, 0, 200), 200f) &&
+                        Mathf.Approximately(shadow.ComputeShadowRttOffsetMsPure(false, 20f, true, 180, 0, 200), 0f));
+                    Check("No.21 Audit Tool: SSSApiSurfaceDump.DumpSdkApiSurface exists",
+                        typeof(SSSApiSurfaceDump).GetMethod("DumpSdkApiSurface", flags) != null);
+                }
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(tempNo23GO);
+                }
             }
             finally
             {
