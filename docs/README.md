@@ -23,6 +23,8 @@
 | [24_CROWD_CORRECTION_TEST_PLAN.md](24_CROWD_CORRECTION_TEST_PLAN.md) | 群衆補正テスト計画（T1〜T5・採否基準・中止条件） |
 | [25_ROADMAP.md](25_ROADMAP.md) | 全体ロードマップ（No.21〜24 実施計画・M1〜M3） |
 | [26_PHASE0_1_IMPLEMENTATION_AND_TEST_PLAN.md](26_PHASE0_1_IMPLEMENTATION_AND_TEST_PLAN.md) | Phase 0 / Phase 1 実装詳細 ＆ 次回テスト手順・計画書 |
+| [27_PHASE0_1_TEST_ANALYSIS_REPORT.md](27_PHASE0_1_TEST_ANALYSIS_REPORT.md) | Phase 0 / Phase 1 テスト解析報告書（No.26 実機検証結果） |
+| [28_PHASE2_IMPLEMENTATION_AND_TEST_PLAN.md](28_PHASE2_IMPLEMENTATION_AND_TEST_PLAN.md) | Phase 2 実装仕様 ＆ 実機テスト計画書（RTT 適用切替・M1 安定リリース） |
 
 ## Archived Documents (`docs/archive/`)
 
