@@ -110,4 +110,5 @@ Assets/_LastBuild.meta
 # Local AI agent rules & workspace config
 /AGENTS.md
 /Stage Sync System workspace.code-workspace
+/.vscode/
 
