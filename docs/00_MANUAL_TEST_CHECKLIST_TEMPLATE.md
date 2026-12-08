@@ -1,4 +1,4 @@
-# <No.>. V.I.S.I.O.N. Orchestrator v1.0 手動テストチェックリスト（V<N>：<今回のテーマ・概要>）
+# <No.>. Stage Sync System v3.0 手動テストチェックリスト（V<N>：<今回のテーマ・概要>）
 
 本チェックリストは、前回（No.<前回No.> / V<N-1>）までに合格済みの項目を除外し、**<今回実装・修正した内容の要約>** のみをまとめた確認用リストです。
 
@@ -6,10 +6,20 @@
 
 ---
 
-## 1. EditMode 自動テスト
+## 0. テスト条件マトリクス
 
-- [ ] **T<N>-01 EditMode 自動テスト全<件数>件パス (`VisionOrchestrator.Editor.Tests`)**:
-  * `Window > General > Test Runner` → **EditMode** タブで **`VisionOrchestrator.Editor.Tests` を右クリック → `Run Selected`** を実行し、新規追加テスト（`<新規テスト名1>`, `<新規テスト名2>`）を含む全<件数>件がグリーンになること。
+| 実施順 | テスト | リージョン | 人数・役割 | 動画・録画 | VRChat再起動 / ログ分割 | 確認観点 |
+| :---: | :--- | :---: | :--- | :---: | :--- | :--- |
+| 1 | <テスト名> | `jp` | <人数・役割> | <録画有無> | <再起動有無> | <主な確認観点> |
+
+---
+
+## 1. 自動コンパイル・単体テスト
+
+- [ ] **T<N>-01 Roslyn コンパイル・静的チェック全パス (`tools\verify_unity_compile.ps1`)**:
+  * `powershell -ExecutionPolicy Bypass -File tools\verify_unity_compile.ps1` を実行し、全 13 項目が `[PASS]`（終了コード 0）になること。
+- [ ] **T<N>-02 Unity Editor 自動テスト全パス (`SSSAutomatedTestRunner`)**:
+  * Unity メニュー `Tools > Stage Sync System > Run Automated Verification Tests` を実行し、新規追加テスト（`<新規テスト名1>`, `<新規テスト名2>`）を含む全件がパスすること。
 
 ---
 
