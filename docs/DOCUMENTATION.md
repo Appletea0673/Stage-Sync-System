@@ -70,7 +70,7 @@ VRChat ワールドにおいて、演者（Performer）と観客（Audience）�
 ### 3.2 異常値ガード & フォールバック
 - RTT がレンジ外（`<= 0` または `> 5000 ms`）または前回比跳躍（`> 500 ms`）を **3 回連続** で検知した場合、自動的に固定フォールバック（`+200 ms / 0 ms`）へ退避します。
 - UI の `Delay Calculation` トグルから手動で Fallback モードへ切り替えることも可能です。
-- 実測精度の改善データ詳細は [30_V3_0_PROMOTION_ACCURACY_SUMMARY.md](30_V3_0_PROMOTION_ACCURACY_SUMMARY.md) を参照してください。
+- 詳細な実測検証データ・技術レポートはローカルの `docs/Technical Report/`（`.gitignore` 対象）で管理しています。
 
 ---
 

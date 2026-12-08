@@ -104,3 +104,6 @@ Assets/_LastBuild.meta
 # Blender
 *.blend1
 
+# Local Technical Reports (excluded from repository)
+/docs/Technical Report/
+
