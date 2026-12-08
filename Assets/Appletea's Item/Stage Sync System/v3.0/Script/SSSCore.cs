@@ -201,6 +201,27 @@ namespace AppleteaSystems.StageSyncSystem
         float _rttMedianMs = -1f;
         int _lastReportedPerformerOffsetMs = -99999;
 
+        [Header("Population Correction (Experimental / Phase 3)")]
+        [SerializeField] bool _enablePopulationCorrection = false;
+        [SerializeField] int _populationMinPlayers = 6;
+        [SerializeField] float _populationBaseGroupDelayMs = 210f;
+        [SerializeField] float _populationDeadbandMs = 25f;
+        [SerializeField] float _populationGain = 0.5f;
+        [SerializeField] float _populationSpreadMaxMs = 40f;
+        [SerializeField] float _populationMaxCapMs = 65f;
+
+        const int PopulationRingCapacity = 9;
+        const int PopulationMinSamples = 5;
+        float[] _popGroupDelayRing = new float[PopulationRingCapacity];
+        int _popRingCount = 0;
+        int _popRingWriteIdx = 0;
+        float _popGroupDelayMedianMs = -1f;
+        float _popGroupDelayIqrMs = 0f;
+        float _popUpdateIntervalMs = -1f;
+        float _popReceiveIntervalMs = -1f;
+        float _estimatedPopulationCorrectionMs = 0f;
+        float _appliedPopulationCorrectionMs = 0f;
+
         [Header("Observability (Structured Logging)")]
         [SerializeField] bool _enableStructuredLog = false;
 
@@ -527,6 +548,14 @@ namespace AppleteaSystems.StageSyncSystem
         }
 
         public bool UseRttDelayEstimator => _useRttDelayEstimator;
+        public bool EnablePopulationCorrection => _enablePopulationCorrection;
+        public float EstimatedPopulationCorrectionMs => _estimatedPopulationCorrectionMs;
+        public float AppliedPopulationCorrectionMs => _appliedPopulationCorrectionMs;
+        public float PopulationGroupDelayMedianMs => _popGroupDelayMedianMs;
+        public float PopulationGroupDelayIqrMs => _popGroupDelayIqrMs;
+        public float PopulationUpdateIntervalMs => _popUpdateIntervalMs;
+        public float PopulationReceiveIntervalMs => _popReceiveIntervalMs;
+        public int PopulationSampleCount => _popRingCount;
         public bool IsRttGuardFallbackActive => _rttGuardFallbackActive;
         public float RttMedianMs => _rttMedianMs;
 
@@ -2443,6 +2472,14 @@ namespace AppleteaSystems.StageSyncSystem
 
             ApplyOffset();
 
+            Debug.Log(
+                $"[SSS-PopCorr] Session={sessionId} Role={(_isPerformer ? "Perf" : "Aud")} " +
+                $"Enabled={_enablePopulationCorrection} AppliedMs={_appliedPopulationCorrectionMs:F1} EstMs={_estimatedPopulationCorrectionMs:F1} " +
+                $"Players={VRCPlayerApi.GetPlayerCount()} Samples={_popRingCount} " +
+                $"GroupDelayMedMs={_popGroupDelayMedianMs:F1} GroupDelayIqrMs={_popGroupDelayIqrMs:F1} " +
+                $"UpdIntMs={_popUpdateIntervalMs:F1} RecvIntMs={_popReceiveIntervalMs:F1}"
+            );
+
             // 動画を正常に読み込めたプレイヤーのみ即座に音声復元・再生再開・シーク・演出を開始する。
             // まだyt-dlp解決中またはリトライ待ちのプレイヤーは、旧動画の誤再生や先行発火を防ぐため OnVideoStart 時点で同時に開始する。
             if (IsVideoPlayerPlaying() || _localReadySessionId == sessionId)
@@ -2646,6 +2683,159 @@ namespace AppleteaSystems.StageSyncSystem
             return Mathf.Clamp(baseSec + humanSec + networkDelaySec, 0f, 1.5f);
         }
 
+        public float ComputeMedianFromFloatBufferPure(float[] buffer, int count)
+        {
+            if (buffer == null || count <= 0) return -1f;
+            int n = Mathf.Min(count, buffer.Length);
+            float[] sorted = new float[n];
+            for (int i = 0; i < n; i++) sorted[i] = buffer[i];
+            for (int i = 1; i < n; i++)
+            {
+                float key = sorted[i];
+                int j = i - 1;
+                while (j >= 0 && sorted[j] > key)
+                {
+                    sorted[j + 1] = sorted[j];
+                    j--;
+                }
+                sorted[j + 1] = key;
+            }
+            if ((n % 2) == 1) return sorted[n / 2];
+            return 0.5f * (sorted[n / 2 - 1] + sorted[n / 2]);
+        }
+
+        public void ComputeMedianAndIqrFromFloatBufferPure(float[] buffer, int count, out float median, out float iqr)
+        {
+            if (buffer == null || count <= 0)
+            {
+                median = -1f;
+                iqr = 0f;
+                return;
+            }
+            int n = Mathf.Min(count, buffer.Length);
+            float[] sorted = new float[n];
+            for (int i = 0; i < n; i++) sorted[i] = buffer[i];
+            for (int i = 1; i < n; i++)
+            {
+                float key = sorted[i];
+                int j = i - 1;
+                while (j >= 0 && sorted[j] > key)
+                {
+                    sorted[j + 1] = sorted[j];
+                    j--;
+                }
+                sorted[j + 1] = key;
+            }
+            median = (n % 2) == 1 ? sorted[n / 2] : 0.5f * (sorted[n / 2 - 1] + sorted[n / 2]);
+            float q1 = n >= 4 ? sorted[n / 4] : sorted[0];
+            float q3 = n >= 4 ? sorted[(3 * n) / 4] : sorted[n - 1];
+            iqr = Mathf.Max(0f, q3 - q1);
+        }
+
+        public float ComputePopulationCorrectionMsPure(
+            int playerCount,
+            int minPlayers,
+            int sampleCount,
+            int minSamples,
+            float medianGroupDelayMs,
+            float iqrGroupDelayMs,
+            float baseGroupDelayMs,
+            float deadbandMs,
+            float gain,
+            float spreadMaxMs,
+            float maxCapMs)
+        {
+            if (playerCount < minPlayers || sampleCount < minSamples || medianGroupDelayMs <= 0f)
+            {
+                return 0f;
+            }
+            float spreadWeight = spreadMaxMs > 0f ? Mathf.Clamp01(1f - (iqrGroupDelayMs / spreadMaxMs)) : 1f;
+            float excessMs = medianGroupDelayMs - baseGroupDelayMs;
+            float effectiveExcess = Mathf.Max(0f, excessMs - Mathf.Max(0f, deadbandMs));
+            return Mathf.Clamp(Mathf.Max(0f, gain) * effectiveExcess * spreadWeight, 0f, Mathf.Max(0f, maxCapMs));
+        }
+
+        private void SamplePopulationMetricsNow()
+        {
+            if (_isStagePlaying && !_isWaitingForReady && _isStageOffsetLocked) return;
+
+            int playerCount = VRCPlayerApi.GetPlayerCount();
+            VRCPlayerApi local = Networking.LocalPlayer;
+            int localId = Utilities.IsValid(local) ? local.playerId : -1;
+
+            int maxTargets = playerCount > 0 ? playerCount : 1;
+            float[] gdSamples = new float[maxTargets];
+            float[] updSamples = new float[maxTargets];
+            float[] recvSamples = new float[maxTargets];
+            int gdCount = 0;
+            int updCount = 0;
+            int recvCount = 0;
+
+            if (_performerPlayerIds != null && _performerPlayerIds.Count > 0)
+            {
+                for (int i = 0; i < _performerPlayerIds.Count && gdCount < maxTargets; i++)
+                {
+                    int pid = _performerPlayerIds[i].Int;
+                    if (pid == localId) continue;
+                    VRCPlayerApi p = VRCPlayerApi.GetPlayerById(pid);
+                    if (!Utilities.IsValid(p)) continue;
+                    float gd = Stats.GroupDelay(p) * 1000f;
+                    if (gd > 0f && gd < 2000f) gdSamples[gdCount++] = gd;
+                    float upd = Stats.UpdateInterval(p) * 1000f;
+                    if (upd > 0f && upd < 2000f) updSamples[updCount++] = upd;
+                    float recv = Stats.ReceiveInterval(p) * 1000f;
+                    if (recv > 0f && recv < 2000f) recvSamples[recvCount++] = recv;
+                }
+            }
+
+            if (gdCount == 0 && playerCount > 1)
+            {
+                VRCPlayerApi[] allPlayers = new VRCPlayerApi[playerCount];
+                VRCPlayerApi.GetPlayers(allPlayers);
+                for (int i = 0; i < allPlayers.Length && gdCount < maxTargets; i++)
+                {
+                    VRCPlayerApi p = allPlayers[i];
+                    if (!Utilities.IsValid(p) || p.playerId == localId) continue;
+                    float gd = Stats.GroupDelay(p) * 1000f;
+                    if (gd > 0f && gd < 2000f) gdSamples[gdCount++] = gd;
+                    float upd = Stats.UpdateInterval(p) * 1000f;
+                    if (upd > 0f && upd < 2000f) updSamples[updCount++] = upd;
+                    float recv = Stats.ReceiveInterval(p) * 1000f;
+                    if (recv > 0f && recv < 2000f) recvSamples[recvCount++] = recv;
+                }
+            }
+
+            if (gdCount > 0)
+            {
+                float tickGdMed = ComputeMedianFromFloatBufferPure(gdSamples, gdCount);
+                _popGroupDelayRing[_popRingWriteIdx] = tickGdMed;
+                _popRingWriteIdx = (_popRingWriteIdx + 1) % PopulationRingCapacity;
+                if (_popRingCount < PopulationRingCapacity) _popRingCount++;
+
+                if (updCount > 0) _popUpdateIntervalMs = ComputeMedianFromFloatBufferPure(updSamples, updCount);
+                if (recvCount > 0) _popReceiveIntervalMs = ComputeMedianFromFloatBufferPure(recvSamples, recvCount);
+
+                ComputeMedianAndIqrFromFloatBufferPure(_popGroupDelayRing, _popRingCount, out _popGroupDelayMedianMs, out _popGroupDelayIqrMs);
+            }
+
+            _estimatedPopulationCorrectionMs = ComputePopulationCorrectionMsPure(
+                playerCount,
+                _populationMinPlayers,
+                _popRingCount,
+                PopulationMinSamples,
+                _popGroupDelayMedianMs,
+                _popGroupDelayIqrMs,
+                _populationBaseGroupDelayMs,
+                _populationDeadbandMs,
+                _populationGain,
+                _populationSpreadMaxMs,
+                _populationMaxCapMs
+            );
+            _appliedPopulationCorrectionMs = (_enablePopulationCorrection && !_isPerformer && !IsCurrentlyUsingFallbackDelay())
+                ? _estimatedPopulationCorrectionMs
+                : 0f;
+        }
+
         private void ScheduleRttPollIfNeeded()
         {
             if (!_useRttDelayEstimator || _isRttPollScheduled) return;
@@ -2708,10 +2898,13 @@ namespace AppleteaSystems.StageSyncSystem
             _rttMedianMs = ComputeMedianFromBuffer(tmp, _rttRingCount);
 
             float prevDelay = _networkDelay;
+            float prevPopAppliedMs = _appliedPopulationCorrectionMs;
             _networkDelay = Mathf.Clamp((_rttMedianMs * 0.5f) / 1000f, 0f, 1.0f);
             _hasMeasuredNetworkDelay = true;
 
-            if (wasGuardFallback || Mathf.Abs(_networkDelay - prevDelay) > 0.001f)
+            SamplePopulationMetricsNow();
+
+            if (wasGuardFallback || Mathf.Abs(_networkDelay - prevDelay) > 0.001f || Mathf.Abs(_appliedPopulationCorrectionMs - prevPopAppliedMs) > 1.0f)
             {
                 ApplyOffset();
                 if (_isPerformer && !_isStagePlaying)
@@ -3566,7 +3759,8 @@ namespace AppleteaSystems.StageSyncSystem
                 {
                     return ComputeClampedPerformerOffsetSecondsPure(BaseSystemDelay, _performerHumanOffsetMs, _networkDelay);
                 }
-                return -_networkDelay;
+                float popSec = _enablePopulationCorrection ? (_appliedPopulationCorrectionMs / 1000f) : 0f;
+                return -(_networkDelay + popSec);
             }
             if (IsCurrentlyUsingFallbackDelay() || !_hasMeasuredNetworkDelay)
             {

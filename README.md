@@ -2,7 +2,7 @@
 ![Stage Sync System Logo](Assets/Appletea's%20Item/Stage%20Sync%20System/v3.0/Texture/Stage%20Sync%20System%20Logo%20v1.5.png)
 
 > [!NOTE]
-> システム全体の詳細な内部設計・遅延計算アルゴリズムの仕様については **[docs/DOCUMENTATION.md](docs/DOCUMENTATION.md)** を、v3.0 の同期精度改善データまとめについては **[docs/30_V3_0_PROMOTION_ACCURACY_SUMMARY.md](docs/30_V3_0_PROMOTION_ACCURACY_SUMMARY.md)** を参照してください。
+> システム全体の詳細な内部設計・遅延計算アルゴリズムの仕様については **[docs/DOCUMENTATION.md](docs/DOCUMENTATION.md)** を参照してください。
 
 ## 概要
 イベント等でパフォーマンスをする人向けのVRChatワールドギミックです。
@@ -115,7 +115,7 @@ Assets/Appletea's Item/Stage Sync System/v3.0/
 - **裏方ホストオフロード（1枠）**: 演者が Portable UI 等から演出を起動した際に `SSSCore` の Ownership 負荷（ロード集計・VideoPlayer 制御）が演者へ集中しないよう、`Settings Menu > Delay Calculation` の `PlayerList` から裏方担当を 1 名指定して処理を委譲できます。
 
 ## 同期精度の改善実績と運用上の注意点
-- **実測精度の改善**: 60fps 動画フレーム解析において、従来方式（`260ms + 3点Ping三角測量`）の Combined MAE **`99.7 ms`** に対し、`v3.0` RTT 方式は **`32.3 ms`**（最大 **67.6% 削減**、VRChat の同期ティック物理下限 `≈ 25〜35 ms` に到達）、ズレの中央値（P50）も **`-100.0 ms → +2.3 ms`** へ改善しました（詳細は [docs/30_V3_0_PROMOTION_ACCURACY_SUMMARY.md](docs/30_V3_0_PROMOTION_ACCURACY_SUMMARY.md) を参照）。
+- **実測精度の改善**: 60fps 動画フレーム解析において、従来方式（`260ms + 3点Ping三角測量`）の Combined MAE **`99.7 ms`** に対し、`v3.0` RTT 方式は **`32.3 ms`**（最大 **67.6% 削減**、VRChat の同期ティック物理下限 `≈ 25〜35 ms` に到達）、ズレの中央値（P50）も **`-100.0 ms → +2.3 ms`** へ改善しました。
 - **通信環境の推奨**: `Stats.RoundTripTime` は安定していますが、演者側の回線が極端に不安定な場合は有線 LAN 接続またはメイン UI の **Fallback モード** での運用を推奨します。
 
 ## 設計原則（v3.0）

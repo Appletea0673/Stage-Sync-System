@@ -204,6 +204,8 @@ namespace AppleteaSystems.StageSyncSystem
                 $"SimDelay={_latestSimDelayMs:F1} FinalDelay={_latestFinalDelayMs:F1} Rtt={_latestRttMs} " +
                 $"Est_d={estDMs:F1} Offset={offsetMs:F1} " +
                 $"TargetT={targetMs:F0} VideoT={videoMs:F0} SeekErr={seekErrMs:F1} " +
+                $"PopCorr={_sssCore.AppliedPopulationCorrectionMs:F1} PopEst={_sssCore.EstimatedPopulationCorrectionMs:F1} " +
+                $"GroupDelayMed={_sssCore.PopulationGroupDelayMedianMs:F1} GroupDelayIqr={_sssCore.PopulationGroupDelayIqrMs:F1} " +
                 $"Mode={GetCurrentModeLabel()} FPS={_fpsSmoothed:F1}"
             );
         }
@@ -224,7 +226,8 @@ namespace AppleteaSystems.StageSyncSystem
             string text = $"<b>[SSS Delay HUD]</b> Role:{roleStr} | Mode:<b>{modeStr}</b> | FPS:<b>{_fpsSmoothed:F1}</b> (Flash: Cyan=TargetT / Yellow=VideoT)\n";
             text += $"ServerT: <b>{serverMs} ms</b> | TargetT: <b>{targetMs:F0} ms</b> | VideoT: <b>{videoMs:F0} ms</b> | SeekErr: <color={seekErrColor}><b>{seekErrMs:+0.0;-0.0;0.0} ms</b></color>\n";
             text += $"Offset: <b>{appliedOffsetMs:+0.0;-0.0;0.0} ms</b> | RTT: <b>{_latestRttMs} ms</b> | SimDelay: <b>{_latestSimDelayMs:F1} ms</b> | FinalDelay: <b>{_latestFinalDelayMs:F1} ms</b>\n";
-            text += $"Est_d(RTT/2): <b>{_sssCore.NetworkDelay * 1000f:F1} ms</b> | GuardFB:<b>{_sssCore.IsRttGuardFallbackActive}</b> | ForceFB:<b>{_sssCore.ForceFixedFallbackDelay}</b>";
+            text += $"Est_d(RTT/2): <b>{_sssCore.NetworkDelay * 1000f:F1} ms</b> | GuardFB:<b>{_sssCore.IsRttGuardFallbackActive}</b> | ForceFB:<b>{_sssCore.ForceFixedFallbackDelay}</b>\n";
+            text += $"PopCorr: <b>{(_sssCore.EnablePopulationCorrection ? "ON" : "OFF")}</b> | Applied/Est: <b>{_sssCore.AppliedPopulationCorrectionMs:F1}/{_sssCore.EstimatedPopulationCorrectionMs:F1} ms</b> | GroupDelay: <b>{_sssCore.PopulationGroupDelayMedianMs:F1} ms</b> (IQR:{_sssCore.PopulationGroupDelayIqrMs:F1}) | Upd/Recv: <b>{_sssCore.PopulationUpdateIntervalMs:F0}/{_sssCore.PopulationReceiveIntervalMs:F0} ms</b>";
 
             _debugText.text = text;
         }
