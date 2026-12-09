@@ -99,7 +99,7 @@ namespace AppleteaSystems.StageSyncSystem
             if (existingSortItems.Count == 0 && count > 0)
             {
                 sorterSO.ApplyModifiedPropertiesWithoutUndo();
-                Debug.LogWarning("[Stage Sync System] ManualSortDrawer の Content 内にテンプレート SortItem_0 が見つかりません。v3.0 Prefab 内のテンプレートを使用してください。", drawerGO);
+                Debug.LogWarning("[Stage Sync System] ManualSortDrawer の Content 内にテンプレート SortItem_0 が見つかりません。v3.1 Prefab 内のテンプレートを使用してください。", drawerGO);
                 return;
             }
 

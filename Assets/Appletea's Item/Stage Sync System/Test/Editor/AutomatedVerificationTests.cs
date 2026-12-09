@@ -68,7 +68,7 @@ namespace AppleteaSystems.StageSyncSystem
             foreach (string guid in coreFiles)
             {
                 string path = AssetDatabase.GUIDToAssetPath(guid);
-                if (!path.Contains("v3.0")) continue;
+                if (!path.Contains("v3.1")) continue;
                 string src = File.ReadAllText(path);
                 coreSource = src;
                 int idxPlay = src.IndexOf("Iwasync_core.PlayURL(", StringComparison.Ordinal);
@@ -90,7 +90,7 @@ namespace AppleteaSystems.StageSyncSystem
             Check("YamaPlayer 1st-Load Fix: ReadyTimeout == 25.0f", hasYamaReadyTimeout25);
             Check("YamaPlayer 1st-Load Fix: Retryable VideoError suppressed", hasYamaRetryableSuppress);
 
-            string editorDir = Path.GetFullPath("Assets/Appletea's Item/Stage Sync System/v3.0/Editor");
+            string editorDir = Path.GetFullPath("Assets/Appletea's Item/Stage Sync System/v3.1/Editor");
             string editorSource = string.Empty;
             if (Directory.Exists(editorDir))
             {
@@ -187,7 +187,7 @@ namespace AppleteaSystems.StageSyncSystem
                 uiType.GetMethod("OnUrlOverrideInputEndEdit", flags) != null &&
                 uiType.GetMethod("OnVideoFallbackToggleChanged", flags) != null);
 
-            string uiPath = Path.GetFullPath("Assets/Appletea's Item/Stage Sync System/v3.0/Script/SSSUIController.cs");
+            string uiPath = Path.GetFullPath("Assets/Appletea's Item/Stage Sync System/v3.1/Script/SSSUIController.cs");
             string uiSource = File.Exists(uiPath) ? File.ReadAllText(uiPath) : string.Empty;
             Check("UI Resilience: SerializedAssignUtility uses Reference-First ResolveRef",
                 typeof(SerializedAssignUtility).GetMethod("ResolveRef", staticFlags) != null &&
@@ -327,7 +327,7 @@ namespace AppleteaSystems.StageSyncSystem
             }
 
             // 6b. Prefab シリアライズ互換スナップショット検証
-            GameObject mainPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Appletea's Item/Stage Sync System/v3.0/Stage Sync System.prefab");
+            GameObject mainPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Appletea's Item/Stage Sync System/v3.1/Stage Sync System.prefab");
             Check("Serialization Snapshot: Stage Sync System.prefab loads", mainPrefab != null);
             if (mainPrefab != null)
             {

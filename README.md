@@ -1,5 +1,5 @@
 # Stage-Sync-System
-![Stage Sync System Logo](Assets/Appletea's%20Item/Stage%20Sync%20System/v3.0/Texture/Stage%20Sync%20System%20Logo%20v1.5.png)
+![Stage Sync System Logo](Assets/Appletea's%20Item/Stage%20Sync%20System/v3.1/Texture/Stage%20Sync%20System%20Logo%20v1.5.png)
 
 > [!NOTE]
 > システム全体の詳細な内部設計・遅延計算アルゴリズムの仕様については **[docs/DOCUMENTATION.md](docs/DOCUMENTATION.md)** を参照してください。
@@ -36,7 +36,7 @@
 
 ## 内容物
 ```text
-Assets/Appletea's Item/Stage Sync System/v3.0/
+Assets/Appletea's Item/Stage Sync System/v3.1/
 ├─ Demo Direction/                      # 動作確認・タイミング検証用サンプル演出
 │  └─ Timing Test/                      # 音ズレ・遅延検証用テストシーンアセット
 ├─ Editor/

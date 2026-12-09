@@ -10,7 +10,7 @@
 VRChat ワールドにおいて、演者（Performer）と観客（Audience）間のネットワーク遅延・映像デコード遅延・VRChat アバター IK 補間遅延を相殺し、**「演者のパフォーマンス・音響・映像（動画プレイヤー）・Unity Timeline 演出」を高精度に同期させる** UdonSharp システムです。
 
 ### 1.2 ディレクトリ構成 (`Assets/Appletea's Item/Stage Sync System/`)
-- `v3.0/`
+- `v3.1/`
   - `Stage Sync System.prefab` — システム本体 Prefab
   - `Sample Directions.prefab` — サンプル演出構成 Prefab
   - `Script/`

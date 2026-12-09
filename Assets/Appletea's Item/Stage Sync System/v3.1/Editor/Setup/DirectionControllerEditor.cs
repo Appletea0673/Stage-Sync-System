@@ -41,7 +41,7 @@ namespace AppleteaSystems.StageSyncSystem
         private ReorderableList _reorderableList;
 
         private const string _logoTextureGuid = "8542a6d9111f0564fbefc0f19b061cf5";
-        private const string _logoFallbackPath = "Assets/Appletea's Item/Stage Sync System/v3.0/Texture/Stage Sync System Logo v1.5.png";
+        private const string _logoFallbackPath = "Assets/Appletea's Item/Stage Sync System/v3.1/Texture/Stage Sync System Logo v1.5.png";
         private const string _performerRootObjectName = "Performer Portable UI";
 
         private bool isFoldout = true;
