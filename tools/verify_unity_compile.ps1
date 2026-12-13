@@ -182,14 +182,21 @@ try {
     Record-Check -Name "Layer 2b: Zero 'using System.Linq;' in UdonSharp scripts" -Condition ($linqHits.Count -eq 0) -Detail ("Found in: " + ($linqHits -join ", "))
     Record-Check -Name "Layer 2c: Zero 'try/catch' in UdonSharp scripts" -Condition ($tryCatchHits.Count -eq 0) -Detail ("Found in: " + ($tryCatchHits -join ", "))
 
-    $corePath = Join-Path $sssRoot "v3.1\Script\SSSCore.cs"
+    $versionDir = Get-ChildItem -Path $sssRoot -Directory | Where-Object {
+        $_.Name -ne "Test" -and (Test-Path (Join-Path $_.FullName "Script\SSSCore.cs"))
+    } | Select-Object -First 1
+    if (-not $versionDir) {
+        throw "Could not resolve version directory containing Script\SSSCore.cs under $sssRoot"
+    }
+
+    $corePath = Join-Path $versionDir.FullName "Script\SSSCore.cs"
     $coreContent = Get-Content $corePath -Raw
     $hasUpdate = $coreContent -match "void (Update|LateUpdate|FixedUpdate)\s*\("
     $hasYamaPlayingGuard = $coreContent -match "IsUsingYamaPlayer\(\) && !IsVideoPlayerPlaying\(\)"
     Record-Check -Name "Layer 2d: SSSCore.cs has zero Update/LateUpdate/FixedUpdate" -Condition (-not $hasUpdate)
     Record-Check -Name "Layer 2e: SSSCore.cs has zero accidental YamaPlayer !IsVideoPlayerPlaying() guard" -Condition (-not $hasYamaPlayingGuard)
 
-    $editorDir = Join-Path $sssRoot "v3.1\Editor"
+    $editorDir = Join-Path $versionDir.FullName "Editor"
     $editorFiles = Get-ChildItem -Path $editorDir -Recurse -Filter "*.cs" | Where-Object { $_.Name -ne "AutomatedVerificationTests.cs" }
     $editorContent = ($editorFiles | ForEach-Object { Get-Content $_.FullName -Raw }) -join "`n"
     $hasBuildGuard = $editorContent -match "BuildPipeline\.isBuildingPlayer"
@@ -197,7 +204,7 @@ try {
     $hasTestCoupling = ($editorContent -match "SSSDelayDebugMonitor|SSSRuntimeVerificationSuite|SSSMechanicalSyncTrigger|AutomatedVerificationTests|TestRigSetup|SSSRttShadowMonitor|SSSApiSurfaceDump")
     Record-Check -Name "Layer 2f: Editor scripts guard build-time AddUdonSharpComponent" -Condition $hasBuildGuard
     Record-Check -Name "Layer 2g: Editor scripts keep non-destructive UI policy" -Condition (-not $hasForbiddenUiGen)
-    Record-Check -Name "Layer 2h: v3.1/Editor has zero references to Test/ suite" -Condition (-not $hasTestCoupling)
+    Record-Check -Name "Layer 2h: $($versionDir.Name)/Editor has zero references to Test/ suite" -Condition (-not $hasTestCoupling)
 
     Write-Host ""
     Write-Host "Summary: $passed Passed, $failed Failed." -ForegroundColor Cyan
