@@ -64,11 +64,13 @@ namespace AppleteaSystems.StageSyncSystem
             bool hasIwaClockTimeRestore = false;
             bool hasYamaReadyTimeout25 = false;
             bool hasYamaRetryableSuppress = false;
+            string versionFolder = VersionPathUtility.ResolveVersionFolderPath();
+            string versionName = VersionPathUtility.ResolveVersionName();
             string coreSource = string.Empty;
             foreach (string guid in coreFiles)
             {
                 string path = AssetDatabase.GUIDToAssetPath(guid);
-                if (!path.Contains("v3.0")) continue;
+                if (!path.Contains(versionFolder)) continue;
                 string src = File.ReadAllText(path);
                 coreSource = src;
                 int idxPlay = src.IndexOf("Iwasync_core.PlayURL(", StringComparison.Ordinal);
@@ -90,7 +92,7 @@ namespace AppleteaSystems.StageSyncSystem
             Check("YamaPlayer 1st-Load Fix: ReadyTimeout == 25.0f", hasYamaReadyTimeout25);
             Check("YamaPlayer 1st-Load Fix: Retryable VideoError suppressed", hasYamaRetryableSuppress);
 
-            string editorDir = Path.GetFullPath("Assets/Appletea's Item/Stage Sync System/v3.0/Editor");
+            string editorDir = Path.GetFullPath($"{versionFolder}/Editor");
             string editorSource = string.Empty;
             if (Directory.Exists(editorDir))
             {
@@ -187,7 +189,7 @@ namespace AppleteaSystems.StageSyncSystem
                 uiType.GetMethod("OnUrlOverrideInputEndEdit", flags) != null &&
                 uiType.GetMethod("OnVideoFallbackToggleChanged", flags) != null);
 
-            string uiPath = Path.GetFullPath("Assets/Appletea's Item/Stage Sync System/v3.0/Script/SSSUIController.cs");
+            string uiPath = Path.GetFullPath($"{versionFolder}/Script/SSSUIController.cs");
             string uiSource = File.Exists(uiPath) ? File.ReadAllText(uiPath) : string.Empty;
             Check("UI Resilience: SerializedAssignUtility uses Reference-First ResolveRef",
                 typeof(SerializedAssignUtility).GetMethod("ResolveRef", staticFlags) != null &&
@@ -327,7 +329,7 @@ namespace AppleteaSystems.StageSyncSystem
             }
 
             // 6b. Prefab シリアライズ互換スナップショット検証
-            GameObject mainPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Appletea's Item/Stage Sync System/v3.0/Stage Sync System.prefab");
+            GameObject mainPrefab = AssetDatabase.LoadAssetAtPath<GameObject>($"{versionFolder}/Stage Sync System.prefab");
             Check("Serialization Snapshot: Stage Sync System.prefab loads", mainPrefab != null);
             if (mainPrefab != null)
             {
@@ -376,6 +378,80 @@ namespace AppleteaSystems.StageSyncSystem
                 UnityEngine.Object.DestroyImmediate(hostTestGo);
             }
 
+            // Variable Version & PackageExporter checks
+            Check("VersionPathUtility: IsValidVersionFolderNamePure('v3.0') == true", VersionPathUtility.IsValidVersionFolderNamePure("v3.0"));
+            Check("VersionPathUtility: IsValidVersionFolderNamePure('v3.0.1') == true", VersionPathUtility.IsValidVersionFolderNamePure("v3.0.1"));
+            Check("VersionPathUtility: IsValidVersionFolderNamePure('v3.1-beta') == true", VersionPathUtility.IsValidVersionFolderNamePure("v3.1-beta"));
+            Check("VersionPathUtility: IsValidVersionFolderNamePure('') == false", !VersionPathUtility.IsValidVersionFolderNamePure(""));
+            Check("VersionPathUtility: IsValidVersionFolderNamePure('Test') == false", !VersionPathUtility.IsValidVersionFolderNamePure("Test"));
+            Check("VersionPathUtility: IsValidVersionFolderNamePure('v3/1') == false", !VersionPathUtility.IsValidVersionFolderNamePure("v3/1"));
+            Check("VersionPathUtility: IsValidVersionFolderNamePure('../v3') == false", !VersionPathUtility.IsValidVersionFolderNamePure("../v3"));
+
+            string srcVerFolder = "Assets/Appletea's Item/Stage Sync System/v3.0";
+            string dstVerFolder = "Assets/Appletea's Item/Stage Sync System/v3.2.1";
+            Check(
+                "PackageExporter: RewriteUnityPackagePathnamePure exact folder",
+                PackageExporter.RewriteUnityPackagePathnamePure(srcVerFolder, srcVerFolder, dstVerFolder) == dstVerFolder
+            );
+            Check(
+                "PackageExporter: RewriteUnityPackagePathnamePure nested asset with trailing line",
+                PackageExporter.RewriteUnityPackagePathnamePure($"{srcVerFolder}/Stage Sync System.prefab\n00", srcVerFolder, dstVerFolder) == $"{dstVerFolder}/Stage Sync System.prefab\n00"
+            );
+            Check(
+                "PackageExporter: RewriteUnityPackagePathnamePure non-matching untouched",
+                PackageExporter.RewriteUnityPackagePathnamePure("Assets/Other/File.txt", srcVerFolder, dstVerFolder) == "Assets/Other/File.txt"
+            );
+
+            string tmpPkgPath = Path.Combine(Path.GetTempPath(), $"sss_pkg_test_{Guid.NewGuid():N}.unitypackage");
+            try
+            {
+                byte[] pathnameBytes = System.Text.Encoding.UTF8.GetBytes($"{srcVerFolder}/Stage Sync System.prefab\n00");
+                byte[] assetBytes = new byte[] { 0x53, 0x53, 0x53, 0x01, 0x02, 0x03 };
+                using (FileStream fs = File.Create(tmpPkgPath))
+                using (System.IO.Compression.GZipStream gz = new System.IO.Compression.GZipStream(fs, System.IO.Compression.CompressionMode.Compress))
+                {
+                    WriteTestTarEntry(gz, "guid1234/pathname", pathnameBytes);
+                    WriteTestTarEntry(gz, "guid1234/asset", assetBytes);
+                    byte[] eof = new byte[1024];
+                    gz.Write(eof, 0, eof.Length);
+                }
+
+                int rewrittenCount = PackageExporter.RewriteUnityPackageVersionFolder(tmpPkgPath, srcVerFolder, dstVerFolder);
+                Check("PackageExporter: TAR.GZ RewriteUnityPackageVersionFolder rewrittenCount == 1", rewrittenCount == 1);
+
+                string readPathname = null;
+                byte[] readAsset = null;
+                using (FileStream fs = File.OpenRead(tmpPkgPath))
+                using (System.IO.Compression.GZipStream gz = new System.IO.Compression.GZipStream(fs, System.IO.Compression.CompressionMode.Decompress))
+                using (MemoryStream ms = new MemoryStream())
+                {
+                    gz.CopyTo(ms);
+                    byte[] tar = ms.ToArray();
+                    int off = 0;
+                    while (off + 512 <= tar.Length && tar[off] != 0)
+                    {
+                        string name = System.Text.Encoding.UTF8.GetString(tar, off, 100).TrimEnd('\0');
+                        string oct = System.Text.Encoding.UTF8.GetString(tar, off + 124, 12).TrimEnd('\0', ' ');
+                        int size = string.IsNullOrEmpty(oct) ? 0 : Convert.ToInt32(oct, 8);
+                        off += 512;
+                        if (name == "guid1234/pathname") readPathname = System.Text.Encoding.UTF8.GetString(tar, off, size);
+                        else if (name == "guid1234/asset")
+                        {
+                            readAsset = new byte[size];
+                            Buffer.BlockCopy(tar, off, readAsset, 0, size);
+                        }
+                        off += ((size + 511) / 512) * 512;
+                    }
+                }
+
+                Check("PackageExporter: TAR.GZ round-trip pathname rewritten", readPathname == $"{dstVerFolder}/Stage Sync System.prefab\n00");
+                Check("PackageExporter: TAR.GZ round-trip binary payload preserved", readAsset != null && readAsset.Length == assetBytes.Length && readAsset[0] == 0x53 && readAsset[5] == 0x03);
+            }
+            finally
+            {
+                if (File.Exists(tmpPkgPath)) File.Delete(tmpPkgPath);
+            }
+
             sb.AppendLine();
             sb.AppendLine($"**Summary**: {passed} Passed, {failed} Failed.");
             string report = sb.ToString();
@@ -384,6 +460,34 @@ namespace AppleteaSystems.StageSyncSystem
             else Debug.Log(report);
 
             SSSReportWindow.ShowReport("Automated Verification Report", report);
+        }
+
+        private static void WriteTestTarEntry(Stream stream, string name, byte[] payload)
+        {
+            byte[] header = new byte[512];
+            byte[] nameBytes = System.Text.Encoding.UTF8.GetBytes(name);
+            Buffer.BlockCopy(nameBytes, 0, header, 0, Mathf.Min(nameBytes.Length, 100));
+            byte[] modeBytes = System.Text.Encoding.UTF8.GetBytes("0000644\0");
+            Buffer.BlockCopy(modeBytes, 0, header, 100, modeBytes.Length);
+            string sizeOct = Convert.ToString(payload.Length, 8).PadLeft(11, '0') + "\0";
+            Buffer.BlockCopy(System.Text.Encoding.UTF8.GetBytes(sizeOct), 0, header, 124, 12);
+            header[156] = (byte)'0';
+            for (int i = 148; i < 156; i++) header[i] = (byte)' ';
+            long sum = 0;
+            for (int i = 0; i < 512; i++) sum += header[i];
+            string sumOct = Convert.ToString(sum, 8).PadLeft(6, '0') + "\0 ";
+            Buffer.BlockCopy(System.Text.Encoding.UTF8.GetBytes(sumOct), 0, header, 148, 8);
+            stream.Write(header, 0, 512);
+            if (payload.Length > 0)
+            {
+                stream.Write(payload, 0, payload.Length);
+                int rem = payload.Length % 512;
+                if (rem != 0)
+                {
+                    byte[] pad = new byte[512 - rem];
+                    stream.Write(pad, 0, pad.Length);
+                }
+            }
         }
     }
 }
