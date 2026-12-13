@@ -198,6 +198,12 @@ namespace AppleteaSystems.StageSyncSystem
 
             Transform baseTransform = DirectorSWRoot.Find(directionSW_BaseName);
             GameObject directionSW_Base = baseTransform != null ? baseTransform.gameObject : null;
+            if (directionSW_Base != null && directionSW_Base.activeSelf)
+            {
+                directionSW_Base.SetActive(false);
+                PrefabUtility.RecordPrefabInstancePropertyModifications(directionSW_Base);
+                EditorUtility.SetDirty(directionSW_Base);
+            }
 
             List<GameObject> existing = new List<GameObject>();
             for (int i = 0; i < DirectorSWRoot.childCount; i++)
@@ -224,13 +230,23 @@ namespace AppleteaSystems.StageSyncSystem
                 if (itemGO == null) continue;
 
                 itemGO.SetActive(true);
+                PrefabUtility.RecordPrefabInstancePropertyModifications(itemGO);
+                EditorUtility.SetDirty(itemGO);
                 Transform btnTrans = itemGO.transform.Find("Button");
                 Button itemBtn = btnTrans != null ? btnTrans.GetComponent<Button>() : itemGO.GetComponentInChildren<Button>(true);
                 Transform titleTrans = itemGO.transform.Find("Button/Text");
                 Text title = titleTrans != null
                     ? titleTrans.GetComponent<Text>()
                     : (itemBtn != null ? itemBtn.GetComponentInChildren<Text>(true) : itemGO.GetComponentInChildren<Text>(true));
-                if (title != null) title.text = directionList[i].directionName;
+                if (title != null)
+                {
+                    string displayTitle = !string.IsNullOrEmpty(directionList[i].directionName)
+                        ? directionList[i].directionName
+                        : directionList[i].gameObject.name;
+                    title.text = displayTitle;
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(title);
+                    EditorUtility.SetDirty(title);
+                }
                 tempList.Add(itemGO);
             }
 
@@ -244,9 +260,19 @@ namespace AppleteaSystems.StageSyncSystem
                 }
                 else
                 {
+                    Text excessTitle = excess.GetComponentInChildren<Text>(true);
+                    if (excessTitle != null && !string.IsNullOrEmpty(excessTitle.text))
+                    {
+                        excessTitle.text = string.Empty;
+                        PrefabUtility.RecordPrefabInstancePropertyModifications(excessTitle);
+                        EditorUtility.SetDirty(excessTitle);
+                    }
                     excess.SetActive(false);
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(excess);
+                    EditorUtility.SetDirty(excess);
                 }
             }
+            EditorUtility.SetDirty(DirectorSWRoot);
 
             return tempList;
         }

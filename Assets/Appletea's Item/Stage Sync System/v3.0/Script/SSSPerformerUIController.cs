@@ -235,11 +235,70 @@ namespace AppleteaSystems.StageSyncSystem
         void Start()
         {
             InitializeIfNeeded();
+            RefreshDirectionButtonLabelsFromCore();
             SyncWithMainUI();
             SyncPositionLockUI();
             RefreshPlaylistVisuals();
             RefreshViewState();
             SendCustomEventDelayedFrames(nameof(RefreshViewState), 1);
+        }
+
+        public void RefreshDirectionButtonLabelsFromCore()
+        {
+            if (_sssCore == null || _sssCore.Directions == null || _directionSWs == null) return;
+            DirectionObject[] dirs = _sssCore.Directions;
+            Transform contentParent = null;
+
+            for (int i = 0; i < _directionSWs.Length; i++)
+            {
+                Button btn = _directionSWs[i];
+                if (btn == null) continue;
+                Transform rowTrans = btn.transform.parent;
+                if (contentParent == null && rowTrans != null && rowTrans.parent != null)
+                {
+                    contentParent = rowTrans.parent;
+                }
+                GameObject rowObj = rowTrans != null ? rowTrans.gameObject : btn.gameObject;
+                if (i < dirs.Length && dirs[i] != null)
+                {
+                    rowObj.SetActive(true);
+                    Text label = btn.GetComponentInChildren<Text>(true);
+                    if (label != null)
+                    {
+                        label.text = GetDirectionName(i);
+                    }
+                }
+                else
+                {
+                    rowObj.SetActive(false);
+                }
+            }
+
+            if (contentParent != null)
+            {
+                for (int c = 0; c < contentParent.childCount; c++)
+                {
+                    Transform child = contentParent.GetChild(c);
+                    if (child == null) continue;
+                    Button childBtn = child.GetComponentInChildren<Button>(true);
+                    bool isTracked = false;
+                    if (childBtn != null)
+                    {
+                        for (int i = 0; i < _directionSWs.Length; i++)
+                        {
+                            if (_directionSWs[i] == childBtn)
+                            {
+                                isTracked = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!isTracked && child.gameObject.activeSelf)
+                    {
+                        child.gameObject.SetActive(false);
+                    }
+                }
+            }
         }
 
         private void InitializeIfNeeded()

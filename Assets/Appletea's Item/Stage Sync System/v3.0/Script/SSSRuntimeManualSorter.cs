@@ -115,6 +115,26 @@ namespace AppleteaSystems.StageSyncSystem
             }
 
             int count = _itemsByObjectIndex != null ? _itemsByObjectIndex.Length : 0;
+            if (_sssCore != null && _sssCore.Directions != null && _itemsByObjectIndex != null)
+            {
+                DirectionObject[] dirs = _sssCore.Directions;
+                for (int i = 0; i < _itemsByObjectIndex.Length; i++)
+                {
+                    if (_itemsByObjectIndex[i] == null) continue;
+                    if (i < dirs.Length && dirs[i] != null)
+                    {
+                        _itemsByObjectIndex[i].gameObject.SetActive(true);
+                        string title = !string.IsNullOrEmpty(dirs[i].directionName)
+                            ? dirs[i].directionName
+                            : dirs[i].gameObject.name;
+                        _itemsByObjectIndex[i].SetDirectionTitle(title);
+                    }
+                    else
+                    {
+                        _itemsByObjectIndex[i].gameObject.SetActive(false);
+                    }
+                }
+            }
             if (count <= 0)
             {
                 _workingOrder = new int[0];

@@ -79,6 +79,8 @@ namespace AppleteaSystems.StageSyncSystem
             const float stride = itemHeight + itemSpacing;
             int count = directionList.Count;
             contentRect.sizeDelta = new Vector2(contentRect.sizeDelta.x, count > 0 ? (count * itemHeight) + (Mathf.Max(0, count - 1) * itemSpacing) : 0f);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(contentRect);
+            EditorUtility.SetDirty(contentRect);
 
             List<GameObject> existingSortItems = new List<GameObject>();
             for (int i = 0; i < contentTrans.childCount; i++)
@@ -91,7 +93,12 @@ namespace AppleteaSystems.StageSyncSystem
                 for (int i = existingSortItems.Count - 1; i >= count; i--)
                 {
                     if (!PrefabUtility.IsPartOfPrefabInstance(existingSortItems[i])) Object.DestroyImmediate(existingSortItems[i]);
-                    else existingSortItems[i].SetActive(false);
+                    else
+                    {
+                        existingSortItems[i].SetActive(false);
+                        PrefabUtility.RecordPrefabInstancePropertyModifications(existingSortItems[i]);
+                        EditorUtility.SetDirty(existingSortItems[i]);
+                    }
                     existingSortItems.RemoveAt(i);
                 }
             }
@@ -119,8 +126,15 @@ namespace AppleteaSystems.StageSyncSystem
                 if (itemGO == null) continue;
 
                 itemGO.SetActive(true);
+                PrefabUtility.RecordPrefabInstancePropertyModifications(itemGO);
+                EditorUtility.SetDirty(itemGO);
                 RectTransform itemRect = itemGO.GetComponent<RectTransform>();
-                if (itemRect != null) itemRect.anchoredPosition = new Vector2(itemRect.anchoredPosition.x, -i * stride);
+                if (itemRect != null)
+                {
+                    itemRect.anchoredPosition = new Vector2(itemRect.anchoredPosition.x, -i * stride);
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(itemRect);
+                    EditorUtility.SetDirty(itemRect);
+                }
 
                 SSSManualSortItem sortItem = itemGO.GetComponent<SSSManualSortItem>();
                 if (sortItem == null)
@@ -139,9 +153,19 @@ namespace AppleteaSystems.StageSyncSystem
                 SerializedAssignUtility.ResolveRef(itemSO, "_bgImage", itemGO.GetComponent<Image>());
                 string rankText = (i + 1) < 10 ? $"0{i + 1}" : (i + 1).ToString();
                 Text orderNumText = SerializedAssignUtility.ResolveRef(itemSO, "_orderNumberText", HierarchyFindUtility.FindComponent<Text>(itemGO.transform, "OrderNumberText"));
-                if (orderNumText != null) orderNumText.text = rankText;
+                if (orderNumText != null)
+                {
+                    orderNumText.text = rankText;
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(orderNumText);
+                    EditorUtility.SetDirty(orderNumText);
+                }
                 Text titleText = SerializedAssignUtility.ResolveRef(itemSO, "_directionTitleText", HierarchyFindUtility.FindComponent<Text>(itemGO.transform, "DirectionTitleText"));
-                if (titleText != null) titleText.text = dirTitle;
+                if (titleText != null)
+                {
+                    titleText.text = dirTitle;
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(titleText);
+                    EditorUtility.SetDirty(titleText);
+                }
                 Button upBtn = SerializedAssignUtility.ResolveRef(itemSO, "_moveUpButton", HierarchyFindUtility.FindComponent<Button>(itemGO.transform, "MoveUpButton"));
                 Button downBtn = SerializedAssignUtility.ResolveRef(itemSO, "_moveDownButton", HierarchyFindUtility.FindComponent<Button>(itemGO.transform, "MoveDownButton"));
                 SerializedAssignUtility.ResolveRef(itemSO, "_dragHandleImage", HierarchyFindUtility.FindComponent<Image>(itemGO.transform, "DragHandleIcon"));
