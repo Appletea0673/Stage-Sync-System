@@ -63,6 +63,23 @@ namespace AppleteaSystems.StageSyncSystem
             return allReady;
         }
 
+        public static bool HasExpectedFieldDefinition(Type scriptType, string fieldName)
+        {
+            if (scriptType == null || string.IsNullOrEmpty(fieldName)) return false;
+            UdonSharpProgramAsset programAsset = UdonSharpEditorUtility.GetUdonSharpProgramAsset(scriptType);
+            return programAsset != null &&
+                   programAsset.fieldDefinitions != null &&
+                   programAsset.fieldDefinitions.ContainsKey(fieldName);
+        }
+
+        public static bool AreCoreProgramAssetsReady(bool logErrorIfMissing = false)
+        {
+            return IsProgramAssetReady(typeof(SSSCore), "SSSCore", logErrorIfMissing) &&
+                   IsProgramAssetReady(typeof(SSSUIController), "SSSUIController", logErrorIfMissing) &&
+                   IsProgramAssetReady(typeof(DirectionController), "DirectionController", logErrorIfMissing) &&
+                   HasExpectedFieldDefinition(typeof(SSSCore), "_enablePopulationCorrection");
+        }
+
         public static int RepairMissingProgramAssets()
         {
             string[] guids = AssetDatabase.FindAssets("t:MonoScript", new[] { "Assets/Appletea's Item/Stage Sync System" });

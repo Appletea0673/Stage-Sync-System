@@ -87,12 +87,26 @@ namespace AppleteaSystems.StageSyncSystem
 
             if (!EditorUtility.IsPersistent(_directionController.gameObject))
             {
-                UiWiring.SetupBridges(_SSSCore, _YamaPlayer_Controller, _Iwasync_Core, SSS_Core);
-                UiWiring.SetupUIController(_directionController, directionController, _SSSCore, SSS_Core, out _uiController, out uiControllerSO);
-                PerformerPortableUiWiring.SetupPerformerPortableUI(_directionController, directionController, _SSSCore, SSS_Core, _uiController, uiControllerSO, out _performerUIController, out performerUIControllerSO);
+                bool canSyncUdon = !EditorApplication.isCompiling &&
+                                   !EditorApplication.isUpdating &&
+                                   ProgramAssetUtility.AreCoreProgramAssetsReady(logErrorIfMissing: false);
+                if (canSyncUdon)
+                {
+                    UiWiring.SetupBridges(_SSSCore, _YamaPlayer_Controller, _Iwasync_Core, SSS_Core);
+                    UiWiring.SetupUIController(_directionController, directionController, _SSSCore, SSS_Core, out _uiController, out uiControllerSO);
+                    PerformerPortableUiWiring.SetupPerformerPortableUI(_directionController, directionController, _SSSCore, SSS_Core, _uiController, uiControllerSO, out _performerUIController, out performerUIControllerSO);
 
-                DirectionListSync.GetSyncedDirectionList(SSS_Core, out _directionList);
-                DirectionListSync.ApplyDirectionOrder(_directionController, directionController, _SSSCore, SSS_Core, _uiController, uiControllerSO, _directionList, _performerUIController, performerUIControllerSO);
+                    DirectionListSync.GetSyncedDirectionList(SSS_Core, out _directionList);
+                    DirectionListSync.ApplyDirectionOrder(_directionController, directionController, _SSSCore, SSS_Core, _uiController, uiControllerSO, _directionList, _performerUIController, performerUIControllerSO);
+                }
+                else
+                {
+                    _uiController = GetUIController(_directionController);
+                    if (_uiController != null) uiControllerSO = new SerializedObject(_uiController);
+                    _performerUIController = GetPerformerUIController(_directionController);
+                    if (_performerUIController != null) performerUIControllerSO = new SerializedObject(_performerUIController);
+                    DirectionListSync.GetSyncedDirectionList(SSS_Core, out _directionList);
+                }
                 SetupReorderableList();
             }
             else
@@ -238,13 +252,13 @@ namespace AppleteaSystems.StageSyncSystem
             if (Thumbnail == null) Thumbnail = LoadLogoTexture();
             if (Thumbnail != null) ImageOnGUI(Thumbnail);
 
-            base.OnInspectorGUI();
-
             if (Application.isPlaying)
             {
                 EditorGUILayout.HelpBox("Cannot edit properties in Play mode", MessageType.Warning);
                 return;
             }
+
+            base.OnInspectorGUI();
 
             if (_SSSCore == null || SSS_Core == null) return;
 
